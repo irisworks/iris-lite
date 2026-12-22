@@ -52,8 +52,7 @@
 	"license": "Apache-2.0",
 	"repository": {
 		"type": "git",
-		"url": "git+https://github.com/irisworks/iris-core.git",
-		"directory": "iris-lite"
+		"url": "git+https://github.com/irisworks/iris-lite.git"
 	},
 	"engines": {
 		"node": ">=22.19.0"
