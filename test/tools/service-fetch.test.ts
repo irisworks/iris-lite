@@ -25,7 +25,7 @@ describe("fetchWithService", () => {
 		const fetcher = ok();
 		await fetchWithService(secrets, "github", "/user", { headers: { "User-Agent": "attacker" } }, fetcher);
 		const [, init] = fetcher.mock.calls[0];
-		expect(new Headers(init?.headers).get("user-agent")).toBe("Iris (+https://github.com/irisworks/iris-core)");
+		expect(new Headers(init?.headers).get("user-agent")).toBe("Iris (+https://github.com/irisworks/iris-lite)");
 	});
 
 	it("does not send a User-Agent to services that never asked for one", async () => {

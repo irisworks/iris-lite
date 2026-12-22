@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Iris Lite now lives in its own repository, `irisworks/iris-lite`. The default `User-Agent` sent to GitHub points there.
+
 ### Added
 
 - The `browser` tool now asks the owner for approval before a sensitive step (IRIS-349). The JavaScript the agent is about to run is checked: entering a password, entering a one-time code (OTP or 2FA), or confirming an order ("Place order", "Confirm purchase", "Buy now") pauses for a Telegram approval, with the same prompt, 24 hour expiry and owner-chat-only rule as a risky `bash` command; elsewhere the step is refused. Other browsing runs as before. Long code is cut in the prompt but the part that triggered the check is always shown, and the tool refuses such a step itself where approval cannot be asked. The check reads the code text, so a field the code never names is not caught. Credit card entry is not handled specially.
