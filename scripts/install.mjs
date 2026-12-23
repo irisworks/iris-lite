@@ -78,8 +78,8 @@ export async function runInstall({ prompt, cf, wrangler, claim, log, dryRun = fa
 	// On every run, before anything is stored: a typo on a re-run would otherwise replace the working token and silence the bot.
 	await claim.checkBotToken(telegramBotToken);
 
-	let modelProvider = await prompt("Model provider (anthropic/openai/workers-ai) [anthropic]: ");
-	modelProvider = modelProvider || "anthropic";
+	let modelProvider = await prompt("Model provider (workers-ai/anthropic/openai) [workers-ai]: ");
+	modelProvider = modelProvider || "workers-ai";
 	if (!MODEL_PROVIDERS.has(modelProvider)) throw new Error(`unknown model provider "${modelProvider}" - must be anthropic, openai or workers-ai`);
 
 	const modelApiKey = modelProvider === "workers-ai" ? undefined : await prompt(`${modelProvider} API key: `);

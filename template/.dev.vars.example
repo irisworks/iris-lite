@@ -10,10 +10,10 @@ IRIS_ENCRYPTION_KEY=
 # prompts for it separately and does not need it here.
 TELEGRAM_BOT_TOKEN=
 
-# anthropic (default), openai, amazon-bedrock or workers-ai. Pre-filled so the Deploy-button
+# workers-ai (default, needs no key), anthropic, openai or amazon-bedrock. Pre-filled so the Deploy-button
 # form does not block on a blank value; change it before deploying if you
 # want a different provider.
-IRIS_MODEL_PROVIDER=anthropic
+IRIS_MODEL_PROVIDER=workers-ai
 
 # Required for anthropic/openai/amazon-bedrock (a Bedrock bearer API key); ignored for workers-ai (the form cannot
 # express that, so it still asks - leave any placeholder value if you chose
