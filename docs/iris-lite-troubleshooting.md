@@ -12,7 +12,7 @@ every variable it reflects.
 ## A turn fails with `model_key_missing`
 
 `status.model.keySource` is `"missing"`. `IRIS_MODEL_PROVIDER` is `anthropic`
-or `openai` (or unset, which defaults to `anthropic`) and no key was found -
+or `openai` and no key was found -
 neither `IRIS_MODEL_API_KEY` nor one set through `PUT /config/model`. Set one,
 or switch to `workers-ai`, which needs no key. See [Models](iris-lite-models).
 This is deliberate: a missing key never silently falls back to a different

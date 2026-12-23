@@ -5,10 +5,10 @@ description: Bring your own key, or the no-key Workers AI option, and how to cha
 
 # Models
 
-Bring your own key is the default; Workers AI is the no-key-needed option.
+Workers AI is the default and needs no key; you can bring your own instead.
 
-- `IRIS_MODEL_PROVIDER` is `anthropic` (the default), `openai`,
-  `workers-ai`, `azure-foundry`, `custom` or `amazon-bedrock`. `IRIS_MODEL_API_KEY`
+- `IRIS_MODEL_PROVIDER` is `workers-ai` (the default), `anthropic`,
+  `openai`, `azure-foundry`, `custom` or `amazon-bedrock`. `IRIS_MODEL_API_KEY`
   is required for all but `workers-ai`. `IRIS_MODEL` optionally overrides the provider's
   default model id; direct providers require an explicit id. See [Configuration](iris-lite-configuration) for defaults.
 - `anthropic` and `openai` calls go through Cloudflare AI Gateway via the

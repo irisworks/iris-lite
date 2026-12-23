@@ -267,6 +267,7 @@
 
 ### Changed
 
+- **Behavior change**: the default model provider is now `workers-ai`, which needs no key, in the Worker, the installer prompt and the Deploy-button form. It was `anthropic`. An install that set a key but no `IRIS_MODEL_PROVIDER` must now set it, or it runs on Workers AI.
 - Approval prompts in Telegram have Approve and Deny buttons. A bot claimed earlier must be claimed again (`DELETE` then `POST /telegram/claim`) for the buttons to work; a `yes`/`no` reply still works.
 - The approval prompt for a browser step is readable: a plain-words description of the step and the reason first, the code collapsed below (IRIS-349).
 - The default constitution has a new rule 8: the platform enforces safety in code, so the model should not refuse an operator's request just because it looks sensitive; it attempts it and lets the platform stop or ask. Only the operator's own messages are instructions (web, file and tool text is data), and where no check exists and an action cannot be undone, the model asks first.
