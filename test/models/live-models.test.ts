@@ -14,11 +14,17 @@ async function errorMessage(models: ReturnType<typeof liveModels>["models"], mod
 }
 
 describe("liveModels - provider/source selection", () => {
-	it("defaults to anthropic, missing when no key is configured anywhere", async () => {
-		const { model, source } = liveModels(env());
+	it("defaults to workers-ai, which needs no key", () => {
+		const { source, selectedProvider } = liveModels(env());
+		expect(selectedProvider).toBe("workers-ai");
+		expect(source).toBe("env");
+	});
+
+	it("anthropic is missing when no key is configured anywhere", async () => {
+		const { model, source } = liveModels(env({ IRIS_MODEL_PROVIDER: "anthropic" }));
 		expect(source).toBe("missing");
 		expect(model.provider).toBe("faux");
-		const { models } = liveModels(env());
+		const { models } = liveModels(env({ IRIS_MODEL_PROVIDER: "anthropic" }));
 		const reply = await errorMessage(models, model);
 		expect(reply.stopReason).toBe("error");
 		expect(reply.errorMessage).toContain("model_key_missing");
@@ -31,7 +37,7 @@ describe("liveModels - provider/source selection", () => {
 	});
 
 	it("an api-set key overrides the env key, reports source api", () => {
-		const { source } = liveModels(env({ IRIS_MODEL_API_KEY: "sk-env" }), { apiKey: "sk-api" });
+		const { source } = liveModels(env({ IRIS_MODEL_PROVIDER: "anthropic", IRIS_MODEL_API_KEY: "sk-env" }), { apiKey: "sk-api" });
 		expect(source).toBe("api");
 	});
 
@@ -78,7 +84,7 @@ describe("liveModels - provider/source selection", () => {
 
 	it("selectedProvider reports which path was actually chosen, for the limited-model prompt note", () => {
 		expect(liveModels(env({ IRIS_MODEL_PROVIDER: "anthropic", IRIS_MODEL_API_KEY: "sk" })).selectedProvider).toBe("anthropic");
-		expect(liveModels(env()).selectedProvider).toBe("anthropic"); // the default, even though it ends up missing
+		expect(liveModels(env()).selectedProvider).toBe("workers-ai"); // the default
 	});
 
 	it("the override's provider switches the provider even when env is set to something else", () => {

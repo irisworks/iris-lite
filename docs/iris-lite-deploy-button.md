@@ -23,8 +23,8 @@ covers the button.
    - `IRIS_ENCRYPTION_KEY` - encrypts stored secrets. Same idea:
      `openssl rand -base64 32`.
    - `TELEGRAM_BOT_TOKEN` - from [@BotFather](https://t.me/BotFather).
-   - `IRIS_MODEL_PROVIDER` - pre-filled `anthropic`; change it to `openai` or
-     `workers-ai` if you'd rather.
+   - `IRIS_MODEL_PROVIDER` - pre-filled `workers-ai`, which needs no key; change it to
+     `anthropic` or `openai` to use your own.
    - `IRIS_MODEL_API_KEY` - your key for whichever provider you chose above.
      Picked `workers-ai`? It's not used - type anything, the form still asks.
 4. **Deploy.** Cloudflare builds and deploys the Worker, with its Durable

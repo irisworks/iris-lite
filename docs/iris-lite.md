@@ -23,7 +23,7 @@ to a newer release.
 - [Prompt and memory](iris-lite-memory) - what the model is told, and its
   three memory layers.
 - [Files](iris-lite-files) - each conversation's workspace and its size caps.
-- [Models](iris-lite-models) - bring your own key, or the no-key Workers AI
+- [Models](iris-lite-models) - Workers AI with no key by default, or bring your own
   option.
 - [Schedules](iris-lite-schedules) - reminders and recurring events.
 - [Telegram](iris-lite-telegram) - claiming the bot and how it answers.

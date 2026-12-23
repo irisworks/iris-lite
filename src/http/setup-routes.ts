@@ -6,7 +6,7 @@ import { getLatestVersion } from "../tools/npm-registry";
 import { callTelegram } from "../transports/telegram/telegram-api";
 import { TELEGRAM_OWNER_SETTING } from "../transports/telegram/telegram-claim";
 import { TELEGRAM_WEBHOOK_SECRET } from "../transports/telegram/telegram";
-import { MODEL_API_KEY_SECRET, MODEL_PROVIDER_SETTING } from "../models/live-models";
+import { DEFAULT_MODEL_PROVIDER, MODEL_API_KEY_SECRET, MODEL_PROVIDER_SETTING } from "../models/live-models";
 
 const BOT_SETTING = "telegram_bot";
 const WEBHOOK_URL_SETTING = "telegram_webhook_url";
@@ -73,7 +73,7 @@ export async function setupStatus(request: Request, env: Env, id: string): Promi
 		ws.listSecrets(),
 		getLatestVersion(ws),
 	]);
-	const provider = modelProvider ?? env.IRIS_MODEL_PROVIDER ?? null;
+	const provider = modelProvider ?? env.IRIS_MODEL_PROVIDER ?? DEFAULT_MODEL_PROVIDER;
 	const keySource = provider === "workers-ai" ? "env" : apiKey !== undefined ? (apiKey ? "api" : "missing") : env.IRIS_MODEL_API_KEY ? "env" : "missing";
 	return Response.json({
 		version: pkg.version,

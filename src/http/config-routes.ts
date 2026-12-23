@@ -9,6 +9,7 @@ import {
 	MODEL_COST_INPUT_SETTING,
 	MODEL_COST_OUTPUT_SETTING,
 	MODEL_PROVIDER_SETTING,
+	DEFAULT_MODEL_PROVIDER,
 	MODEL_REGION_SETTING,
 	MODEL_SETTING,
 } from "../models/live-models";
@@ -60,7 +61,7 @@ export async function configModel(request: Request, env: Env, id: string): Promi
 
 	const workspace = env.IRIS_WORKSPACE.getByName("workspace");
 	const configuredProvider = (await workspace.getSetting(MODEL_PROVIDER_SETTING)) as string | undefined;
-	const provider = body.provider ?? configuredProvider ?? env.IRIS_MODEL_PROVIDER ?? "anthropic";
+	const provider = body.provider ?? configuredProvider ?? env.IRIS_MODEL_PROVIDER ?? DEFAULT_MODEL_PROVIDER;
 	// A provider switch re-checks the stored URL too: it was validated for the provider it was saved under.
 	const baseUrl = body.baseUrl ?? ((await workspace.getSetting(MODEL_BASE_URL_SETTING)) as string | undefined);
 	const direct = provider === "azure-foundry" || provider === "custom";
@@ -101,7 +102,7 @@ export async function configModel(request: Request, env: Env, id: string): Promi
 		costPerMillionOutput: costOutput,
 	});
 	return Response.json({
-		provider: storedProvider ?? env.IRIS_MODEL_PROVIDER ?? "anthropic",
+		provider: storedProvider ?? env.IRIS_MODEL_PROVIDER ?? DEFAULT_MODEL_PROVIDER,
 		model,
 		baseUrl: storedBaseUrl,
 		region: storedRegion,

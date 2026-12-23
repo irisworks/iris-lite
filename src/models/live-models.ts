@@ -23,6 +23,7 @@ export type ModelSource = "env" | "api" | "missing";
 
 /** `IrisWorkspace` settings keys `PUT /config/model` writes to; `IrisChannel` reads them back. */
 export const MODEL_PROVIDER_SETTING = "model_provider";
+export const DEFAULT_MODEL_PROVIDER = "workers-ai";
 export const MODEL_SETTING = "model";
 export const MODEL_BASE_URL_SETTING = "model_base_url";
 export const MODEL_REGION_SETTING = "model_region";
@@ -176,7 +177,7 @@ function directProvider(
 
 /**
  * Resolves the model IrisChannel's harness uses. Four real providers
- * (anthropic default, openai, workers-ai, amazon-bedrock), direct OpenAI-compatible providers,
+ * (workers-ai default, anthropic, openai, amazon-bedrock), direct OpenAI-compatible providers,
  * plus an undocumented "stub" value
  * that keeps the scripted model reachable for every existing test - see
  * docs/plans/iris-lite-m1.9-plan.md, "The stub's escape hatch".
@@ -185,7 +186,7 @@ export function liveModels(
 	env: Env,
 	override?: ModelOverride,
 ): { models: MutableModels; model: PiModel; source: ModelSource; selectedProvider: string } {
-	const provider = override?.provider ?? env.IRIS_MODEL_PROVIDER ?? "anthropic";
+	const provider = override?.provider ?? env.IRIS_MODEL_PROVIDER ?? DEFAULT_MODEL_PROVIDER;
 
 	if (provider === "stub") {
 		return { ...stubModels(), source: "missing", selectedProvider: provider };

@@ -14,7 +14,7 @@ Iris Lite (`@irisworks/iris-lite`) is a separate product from the self-hosted
 with one owner.
 
 - **No server** - idle conversations sleep; there is no VM to patch or restart
-- **Bring your own key** - Anthropic, OpenAI, Azure AI Foundry, Amazon Bedrock or any OpenAI-compatible endpoint, or Workers AI with no key; switch with one API call
+- **No model key needed** - runs on Workers AI by default; bring your own Anthropic, OpenAI, Azure AI Foundry, Amazon Bedrock or OpenAI-compatible key with one API call
 - **Memory and files** - global, per-user and per-chat notes, plus a workspace for each conversation
 - **Real tools** - web search and fetch, a browser, JavaScript in a locked-down Worker, GitHub, email, transcription, remote MCP servers, and an optional Linux shell
 - **Secrets the model never sees** - encrypted at rest, injected on the server side and masked in replies
@@ -28,7 +28,7 @@ You need:
 - A Cloudflare account on the **Workers Paid plan** ($5/month, see [Costs](docs/iris-lite-costs.md))
 - A Cloudflare API token with **Workers Scripts Edit** and **AI Gateway Edit**, and your account id
 - A Telegram bot token from [@BotFather](https://t.me/BotFather)
-- A model API key (not needed for Workers AI)
+- A model API key, only if you do not want the default Workers AI
 - Node 22.19 or newer
 
 ```bash
@@ -97,9 +97,9 @@ curl -X PUT "$URL/config/model" -H "$AUTH" \
 
 | Provider | Key | Notes |
 |---|---|---|
-| `anthropic` (default) | yes | Through Cloudflare AI Gateway |
+| `workers-ai` (default) | no | A smaller model, good for getting started |
+| `anthropic` | yes | Through Cloudflare AI Gateway |
 | `openai` | yes | Through Cloudflare AI Gateway |
-| `workers-ai` | no | The limited, no-key option |
 | `azure-foundry` | yes | Needs `model` and `baseUrl` |
 | `custom` | yes | Any OpenAI-compatible HTTPS endpoint; needs `model` and `baseUrl` |
 | `amazon-bedrock` | yes | A Bedrock API key, created in the same Region as `IRIS_MODEL_REGION` |
