@@ -1,0 +1,80 @@
+import { describe, expect, it, vi } from "vitest";
+import { browserUseBinding } from "../../src/tools/browser-use";
+
+const CDP = "https://abc.cdp.example/?token=t";
+const SESSION = "https://localhost/v1/devtools/browser/s1";
+
+function setup(session: object = { status: "active", cdpUrl: CDP }) {
+	const fetcher = vi.fn(async (input: unknown, init?: RequestInit) => {
+		const url = String(input);
+		if (url.endsWith("/browsers") && init?.method === "POST") return Response.json({ id: "s1" }, { status: 201 });
+		if (url.endsWith("/browsers/s1")) return Response.json(session);
+		if (url.includes("/json/version")) return Response.json({ webSocketDebuggerUrl: "wss://abc.cdp.example/devtools/browser/x?token=t" });
+		return Response.json([]);
+	});
+	const binding = browserUseBinding({ apiKey: "key", country: "in", timeoutMinutes: 240, fetcher: fetcher as typeof fetch });
+	const calls = () => fetcher.mock.calls.map(([url]) => String(url));
+	return { binding, fetcher, calls };
+}
+
+describe("browserUseBinding", () => {
+	it("creates a session with the proxy country and time cap", async () => {
+		const { binding, fetcher } = setup();
+		const response = await binding.fetch("https://localhost/v1/devtools/browser?keep_alive=600000", { method: "POST" });
+		expect(await response.json()).toEqual({ sessionId: "s1" });
+		const [, init] = fetcher.mock.calls[0];
+		expect(JSON.parse(String(init?.body))).toEqual({ proxyCountryCode: "in", timeout: 240 });
+		expect(new Headers(init?.headers).get("x-browser-use-api-key")).toBe("key");
+	});
+
+	it("passes a failed create through", async () => {
+		const binding = browserUseBinding({ apiKey: "bad", country: "in", timeoutMinutes: 1, fetcher: async () => new Response("no", { status: 401 }) });
+		const response = await binding.fetch("https://localhost/v1/devtools/browser", { method: "POST" });
+		expect(response.status).toBe(401);
+	});
+
+	it("opens the session's websocket over https", async () => {
+		const { binding, fetcher, calls } = setup();
+		await binding.fetch(SESSION, { headers: { Upgrade: "websocket" } });
+		expect(calls().at(-1)).toBe("https://abc.cdp.example/devtools/browser/x?token=t");
+		expect(fetcher.mock.calls.at(-1)?.[1]?.headers).toEqual({ Upgrade: "websocket" });
+	});
+
+	it("forwards the tab list and protocol, keeping the access token", async () => {
+		const { binding, calls } = setup();
+		await binding.fetch(`${SESSION}/json/list`);
+		await binding.fetch(`${SESSION}/json/protocol`);
+		expect(calls()).toContain("https://abc.cdp.example/json/list?token=t");
+		expect(calls()).toContain("https://abc.cdp.example/json/protocol?token=t");
+	});
+
+	it("answers 410 for an ended session", async () => {
+		const { binding } = setup({ status: "stopped", cdpUrl: null });
+		expect((await binding.fetch(SESSION, { headers: { Upgrade: "websocket" } })).status).toBe(410);
+	});
+
+	it("does not call a running session ended when it has no address yet", async () => {
+		const { binding } = setup({ status: "active", cdpUrl: null });
+		expect((await binding.fetch(SESSION, { headers: { Upgrade: "websocket" } })).status).toBe(503);
+	});
+
+	it("accepts a websocket-style session address", async () => {
+		const { binding, calls } = setup({ status: "active", cdpUrl: "wss://abc.cdp.example/?token=t" });
+		await binding.fetch(`${SESSION}/json/list`);
+		expect(calls()).toContain("https://abc.cdp.example/json/list?token=t");
+	});
+
+	it("stops the session on DELETE", async () => {
+		const { binding, fetcher } = setup();
+		await binding.fetch(SESSION, { method: "DELETE" });
+		const [, init] = fetcher.mock.calls[0];
+		expect([init?.method, init?.body]).toEqual(["PATCH", '{"action":"stop"}']);
+	});
+
+	it("refuses calls it does not imitate", async () => {
+		const { binding, fetcher } = setup();
+		expect((await binding.fetch("https://localhost/v1/devtools/browser", { headers: { Upgrade: "websocket" } })).status).toBe(400);
+		expect((await binding.fetch("https://localhost/v1/other")).status).toBe(400);
+		expect(fetcher).not.toHaveBeenCalled();
+	});
+});
