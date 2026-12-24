@@ -6,15 +6,17 @@ type Result = { output: { text: string }[] };
 const fake = (label: string) => ({ name: "browser", description: "d", execute: vi.fn(async () => ({ output: [{ type: "text", text: label }] })) }) as unknown as ToolRegistration;
 const run = (tool: ToolRegistration, args: object = { code: "x" }) => (tool.execute as (a: unknown, b: unknown, c: unknown) => Promise<Result>)(args, {}, {});
 
-function setup({ configured = true, cloudflare = fake("cloudflare"), stealth = fake("stealth"), start = undefined as CurrentBrowser | undefined } = {}) {
+function setup({ configured = true, cloudflare = fake("cloudflare"), stealth = fake("stealth"), start = undefined as CurrentBrowser | undefined, private: canAsk = true } = {}) {
 	const touchStealth = vi.fn(async () => {});
 	const learned: SiteList = {};
 	let on = start;
+	const asked: string[] = [];
 	const tool = routedBrowserTool({
 		cloudflare,
 		stealth,
 		stealthConfigured: async () => configured,
 		touchStealth,
+		offer: { possible: async () => canAsk, asked: () => asked, remember: (host) => void asked.push(host) },
 		sites: { read: async () => learned, record: async (host, browser) => void (learned[host] = browser) },
 		current: { get: () => on, set: (next) => void (on = next) },
 	});
@@ -167,10 +169,17 @@ describe("browser setup", () => {
 		expect(result.output.at(-1)?.text).toContain("browser_setup");
 	});
 
-	it("asks first on a listed site, and runs if asked again", async () => {
+	it("asks first on a listed site, once, even across other sites", async () => {
 		const { tool } = setup({ configured: false, cloudflare: fake("page") });
-		const call = { code: "x", site: "swiggy.com" };
-		expect((await run(tool, call)).output[0].text).toContain("browser_setup");
-		expect((await run(tool, call)).output[0].text).toBe("page");
+		const at = async (site: string) => (await run(tool, { code: "x", site })).output[0].text;
+		expect(await at("swiggy.com")).toContain("browser_setup");
+		expect(await at("swiggy.com")).toBe("page");
+		await at("example.com");
+		expect(await at("im.swiggy.com")).toBe("page");
+	});
+
+	it("does not stop to ask where the owner cannot answer", async () => {
+		const { tool } = setup({ configured: false, cloudflare: fake("page"), private: false });
+		expect((await run(tool, { code: "x", site: "swiggy.com" })).output[0].text).toBe("page");
 	});
 });
