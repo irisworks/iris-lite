@@ -39,7 +39,7 @@ import { diffView, formatSse, redactEvent, SSE_PING } from "./stream";
 import { chatTarget, commandOf, deliverAnswer, EMPTY_ANSWER_REPLY, MODEL_ERROR_REPLY, runCommand, TelegramReplies } from "../transports/telegram/telegram-reply";
 import { availableSkills } from "../skills";
 import { runCodeBackend, runCodeTool } from "../tools/run-code";
-import { routedBrowserTool, stopBrowserTool } from "../tools/browser-router";
+import { BROWSER_IDLE_MS, routedBrowserTool, type CurrentBrowser } from "../tools/browser-router";
 import { BROWSER_COUNTRY_SETTING, BROWSER_USE_KEY_SECRET, browserUseBinding, DEFAULT_BROWSER_COUNTRY } from "../tools/browser-use";
 import { runSandboxCommand, SANDBOX_IDLE_MS, stopSandbox } from "../tools/sandbox";
 import { SERVICES } from "../tools/service-fetch";
@@ -50,7 +50,7 @@ const SANDBOX_IDLE_UNTIL_KEY = "sandbox_idle_until";
 const RUN_WATCHDOG_UNTIL_KEY = "run_watchdog_until";
 const RUN_WATCHDOG_MS = 90_000;
 const BROWSER_IDLE_UNTIL_KEY = "browser_idle_until";
-const BROWSER_IDLE_MS = 15 * 60_000;
+const BROWSER_CURRENT_KEY = "browser_current";
 const BROWSER_MAX_MINUTES = 240; // Browser Use's own maximum: an active task is never cut off
 
 // { provider } when IRIS_WEB_SEARCH_PROVIDER names one web_search accepts, otherwise {}: an
@@ -158,6 +158,7 @@ export class IrisChannel extends DurableObject<Env> {
 
 	async #stopBrowsers(): Promise<void> {
 		this.ctx.storage.kv.delete(BROWSER_IDLE_UNTIL_KEY);
+		this.ctx.storage.kv.delete(BROWSER_CURRENT_KEY); // the task is over
 		await Promise.all([this.#browser?.browser.close(), this.#stealth?.close()]);
 	}
 
@@ -168,6 +169,14 @@ export class IrisChannel extends DurableObject<Env> {
 			stealth: browserTool({ browser: this.#stealth, loader: this.#browser.loader }),
 			stealthConfigured: async () => (await this.env.IRIS_WORKSPACE.getByName("workspace").getSecret(BROWSER_USE_KEY_SECRET)) !== undefined,
 			touchStealth: () => this.#armBrowserIdle(),
+			sites: {
+				read: async () => this.env.IRIS_WORKSPACE.getByName("workspace").browserSites(),
+				record: async (host, browser) => this.env.IRIS_WORKSPACE.getByName("workspace").recordBrowserSite(host, browser),
+			},
+			current: {
+				get: () => this.ctx.storage.kv.get<CurrentBrowser>(BROWSER_CURRENT_KEY),
+				set: (current) => this.ctx.storage.kv.put(BROWSER_CURRENT_KEY, current),
+			},
 		});
 	}
 
@@ -341,6 +350,7 @@ export class IrisChannel extends DurableObject<Env> {
 		const browserUntil = this.ctx.storage.kv.get<number>(BROWSER_IDLE_UNTIL_KEY);
 		if (browserUntil !== undefined && now >= browserUntil) {
 			this.ctx.storage.kv.delete(BROWSER_IDLE_UNTIL_KEY);
+			this.ctx.storage.kv.delete(BROWSER_CURRENT_KEY);
 			await this.#stealth?.close().catch((error) => console.error("could not stop the idle browser", error));
 		}
 		const watchdogUntil = this.ctx.storage.kv.get<number>(RUN_WATCHDOG_UNTIL_KEY);

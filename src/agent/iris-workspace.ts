@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import type { BrowserName, SiteList } from "../tools/browser-router";
 import { SESSION_USER_ID_RE } from "@irisworks/iris-runtime/transport-types";
 import type { Env } from "../env";
 import { applyWrite, GLOBAL_MEMORY_SEED, type MemoryWriteMode } from "./memory";
@@ -199,6 +200,15 @@ export class IrisWorkspace extends DurableObject<Env> {
 	trackBrowserSession(id: string, running: boolean): void {
 		const others = this.browserSessions().filter((other) => other !== id);
 		this.setSetting("browser_sessions", running ? [...others, id] : others);
+	}
+
+	/** Which browser each site needs, as learned by the browser router. */
+	browserSites(): SiteList {
+		return (this.getSetting("browser_sites") as SiteList | undefined) ?? {};
+	}
+
+	recordBrowserSite(host: string, browser: BrowserName): void {
+		this.setSetting("browser_sites", { ...this.browserSites(), [host]: browser });
 	}
 
 	setSetting(key: string, value: unknown): void {
