@@ -5,7 +5,7 @@ import { registerSecretValue } from "@irisworks/iris-runtime/redact";
 import { describe, expect, it, vi } from "vitest";
 import { fileTools } from "../../../src/tools/files";
 import { irisRegistry } from "../../../src/agent/iris-registry";
-import { answerText, callTelegram, chatTarget, commandOf, deliverAnswer, EMPTY_ANSWER_REPLY, replyFor, runCommand, TelegramReplies, TRUNCATED_ANSWER_SUFFIX } from "../../../src/transports/telegram/telegram-reply";
+import { answerText, callTelegram, chatTarget, commandOf, deliverAnswer, deliveredStore, EMPTY_ANSWER_REPLY, replyFor, runCommand, TelegramReplies, TRUNCATED_ANSWER_SUFFIX } from "../../../src/transports/telegram/telegram-reply";
 import { fakeMemory } from "../../fake-memory";
 import { nodeWorkspace } from "../../node-workspace";
 
@@ -340,5 +340,21 @@ describe("reply hook on a real Harness", () => {
 		expect(t.answers[1].id).toBeGreaterThan(t.answers[0].id);
 		await vi.waitFor(async () => expect((await t.root.entries({}, 100, undefined, ctx)).items.map((e) => e.kind)).toContain("pi.reset"));
 		await t.close();
+	});
+});
+
+describe("deliveredStore", () => {
+	it("sends both answers when a later entry from another task went first, and neither twice", async () => {
+		const kv = new Map<string, unknown>([["tg_delivered", 3]]); // left by the version before tasks
+		const storage = { get: (key: string) => kv.get(key), put: (key: string, value: number) => void kv.set(key, value) };
+		const f = fakeFetch(new Response("{}"), new Response("{}"), new Response("{}"));
+		const send = (task: string, entryId: number, text: string) => new TelegramReplies(api(f), { chatId: 5 }, deliveredStore(storage, task)).deliver(entryId, text);
+
+		await send("7", 12, "second task");
+		await send("1", 10, "first task");
+		await send("1", 10, "first task");
+		await send("1", 3, "already sent before the upgrade");
+
+		expect(f.calls.map((call) => call.body.text)).toEqual(["second task", "first task"]);
 	});
 });
