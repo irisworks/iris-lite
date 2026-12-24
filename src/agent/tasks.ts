@@ -35,6 +35,10 @@ export class Tasks {
 		return rows.map(({ n, id, title }) => ({ n, title, active: id === active }));
 	}
 
+	numberOf(id: string): number | undefined {
+		return (this.sql.exec("SELECT rowid AS n FROM iris_tasks WHERE id = ?", id).toArray()[0] as { n: number } | undefined)?.n;
+	}
+
 	/** Makes task number `n` the active one; false when there is none. */
 	switchTo(n: number): boolean {
 		const row = this.sql.exec("SELECT id FROM iris_tasks WHERE rowid = ?", n).toArray()[0] as { id: string } | undefined;

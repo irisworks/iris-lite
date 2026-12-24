@@ -90,6 +90,19 @@ describe("task commands, from Telegram", () => {
 		expect(sent.at(-1)).toMatch(/^No such task\./);
 	});
 
+	it("masks a secret before cutting a title, and fits a long task list into one message", async () => {
+		const { sent, say } = await open();
+		const secret = "hunter2-very-secret-value";
+		await harness.callRoute("/secrets/echo-test", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ value: secret }) });
+		await say(`/new ${"x".repeat(70)} ${secret}`);
+		await say("/tasks");
+		expect(sent.at(-1)).not.toContain("hunter2");
+		for (let i = 0; i < 50; i++) await say(`/new ${"y".repeat(80)}`);
+		await say("/tasks");
+		expect(sent.at(-1)!.length).toBeLessThanOrEqual(4096);
+		expect(sent.at(-1)).toContain("52. " + "y".repeat(80) + " (current)");
+	});
+
 	it("compacts and resets only the active task", async () => {
 		const { prompts, say, ask, history } = await open();
 		// Long enough that compaction has something older than what it keeps.
@@ -126,5 +139,15 @@ describe("task commands, from Telegram", () => {
 		await expect.poll(() => sent.filter((text) => text.includes("needs approval")).length, { timeout: 10_000 }).toBe(2);
 		await say("/reset");
 		expect(await channel.respondToApproval("no", PROMPT_ID, "answer-2")).toBe(false);
+	});
+
+	it("keeps another task's approval when the reset task is itself running", async () => {
+		const { sent, channel, say } = await open();
+		await say("tear it down");
+		await expect.poll(() => sent.some((text) => text.includes("needs approval")), { timeout: 10_000 }).toBe(true);
+		await say("/new");
+		await say("about taxes");
+		await say("/reset");
+		expect(await channel.respondToApproval("no", PROMPT_ID, "answer-1")).toBe(true);
 	});
 });

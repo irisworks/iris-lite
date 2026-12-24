@@ -17,7 +17,10 @@ compaction; memory, files, secrets and schedules are shared by all of them. One
 task is active: messages, commands, `history`, `stream`, `reset` and
 `inject-turn` use it, while `stop` and `abort` stop every task's run. A reminder
 runs in the task whose agent scheduled it; one from `POST /event` runs in the
-first task, and so does a chat's history from before tasks.
+first task, and so does a chat's history from before tasks. A command
+approval belongs to the task that asked: the stuck-run timer still watches the
+others, and `reset` leaves it alone. `stop_browser` leaves the chat's shared
+browser open while another task has a run.
 
 A message to an idle conversation may be moved to another task, or a new one,
 by a small router model on Workers AI (see [Telegram](iris-lite-telegram)). The
