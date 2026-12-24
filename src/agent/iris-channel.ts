@@ -304,7 +304,8 @@ export class IrisChannel extends DurableObject<Env> {
 		if (command) {
 			// One marker per update, so a late retry is still a no-op after other commands have run.
 			const done = `tg_command:${operationId}`;
-			if (this.ctx.storage.kv.get(done)) return;
+			// The second read is the single marker from before tasks, for an update redelivered across the upgrade.
+			if (this.ctx.storage.kv.get(done) || this.ctx.storage.kv.get("tg_command") === operationId) return;
 			if (command === "browser") {
 				const outcome = this.#browser ? await sendBrowserSetupLink(this.#browserSetup()) : "This deployment has no browser, so there is nothing to set up.";
 				if (!outcome.startsWith("Sent")) await this.#replies()?.notice(outcome);
