@@ -17,8 +17,15 @@ compaction; memory, files, secrets and schedules are shared by all of them. One
 task is active: messages, commands, `history`, `stream`, `reset` and
 `inject-turn` use it, while `stop` and `abort` stop every task's run. A reminder
 runs in the task whose agent scheduled it; one from `POST /event` runs in the
-first task, and so does a chat's history from before tasks. There is no way to
-start or switch tasks yet, so every conversation has one task for now.
+first task, and so does a chat's history from before tasks.
+
+`GET /sessions/:id/tasks` answers `{ tasks: [{ n, title, active }] }`. `POST
+/sessions/:id/tasks` (optional `{ title }`) starts a task, makes it active and
+answers `201` with it; it has no idempotency key, so a retried request starts
+another one. `POST /sessions/:id/tasks/:n/switch` makes task `n` active, or
+answers `404 task not found`. An open `stream` stays on the task that was active
+when it connected, so reconnect after switching. A task's title is cut at 80
+characters.
 
 Every conversation has a row in a shared registry, so the Worker can list,
 look up and update them without reading each conversation's own object.
@@ -73,7 +80,7 @@ look up and update them without reading each conversation's own object.
   reads. Only `agentName: "main"` is supported, because Lite has no sub-agent
   workspaces.
 
-Every route that takes a session id (`message`, `operations`, `stream`,
+Every route that takes a session id (`message`, `operations`, `tasks`, `stream`,
 `history`, `stop`, `reset`, `inject-turn`, `attachments`, `warm`, `abort`, and
 the `sessionId` field of `/sessions/upload`) answers `404 session not found` for an id that was never created, was
 deleted, or is still being deleted. Create the session with `POST /sessions`
