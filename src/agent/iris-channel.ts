@@ -39,7 +39,7 @@ import { diffView, formatSse, redactEvent, SSE_PING } from "./stream";
 import { chatTarget, commandOf, deliverAnswer, EMPTY_ANSWER_REPLY, MODEL_ERROR_REPLY, runCommand, TelegramReplies } from "../transports/telegram/telegram-reply";
 import { availableSkills } from "../skills";
 import { runCodeBackend, runCodeTool } from "../tools/run-code";
-import { BROWSER_IDLE_MS, routedBrowserTool, type CurrentBrowser } from "../tools/browser-router";
+import { BROWSER_IDLE_MS, routedBrowserTool, sendBrowserSetupLink, type BrowserSetupDeps, type CurrentBrowser } from "../tools/browser-router";
 import { BROWSER_COUNTRY_SETTING, BROWSER_USE_KEY_SECRET, browserUseBinding, browserLiveUrl, DEFAULT_BROWSER_COUNTRY } from "../tools/browser-use";
 import { runSandboxCommand, SANDBOX_IDLE_MS, stopSandbox } from "../tools/sandbox";
 import { SERVICES } from "../tools/service-fetch";
@@ -189,6 +189,14 @@ export class IrisChannel extends DurableObject<Env> {
 		return url;
 	}
 
+	#browserSetup(): BrowserSetupDeps {
+		return {
+			canSend: () => this.#canAskApproval(),
+			link: async () => this.env.IRIS_WORKSPACE.getByName("workspace").browserSetupLink(),
+			send: async (text) => (await this.#replies()?.notice(text, { preview: false })) ?? false,
+		};
+	}
+
 	#browserTool() {
 		if (!this.#browser || !this.#stealth) return undefined;
 		return routedBrowserTool({
@@ -227,6 +235,12 @@ export class IrisChannel extends DurableObject<Env> {
 		// A command is answered here and never reaches the model. A retried update (same id) does not run it twice.
 		if (command) {
 			if (this.ctx.storage.kv.get<string>("tg_command") === operationId) return;
+			if (command === "browser") {
+				const outcome = this.#browser ? await sendBrowserSetupLink(this.#browserSetup()) : "This deployment has no browser, so there is nothing to set up.";
+				if (!outcome.startsWith("Sent")) await this.#replies()?.notice(outcome);
+				this.ctx.storage.kv.put("tg_command", operationId);
+				return;
+			}
 			const session = this.harness.session();
 			const replies = this.#replies();
 			await runCommand(
@@ -448,6 +462,7 @@ export class IrisChannel extends DurableObject<Env> {
 		bash: this.env.IRIS_SANDBOX_ENABLED === "true" ? (command) => this.#runInSandbox(command) : undefined,
 		browserTool: this.#browserTool(),
 		stopBrowser: this.#browser ? () => this.#stopBrowsers() : undefined,
+		browserSetup: this.#browser ? this.#browserSetup() : undefined,
 		liveView: this.#browser
 			? { canSend: () => this.#canAskApproval(), liveUrl: () => this.#liveUrl(), send: async (text) => (await this.#replies()?.notice(text, { preview: false })) ?? false }
 			: undefined,

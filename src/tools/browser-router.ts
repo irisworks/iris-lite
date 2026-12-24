@@ -87,7 +87,17 @@ export function routedBrowserTool({ cloudflare, stealth, stealthConfigured, touc
 		execute: async (args, api, context) => {
 			const { code, task, site } = args as { code: string; task?: string; site?: string };
 			const run = (tool: ToolRegistration) => tool.execute({ code }, api, context);
-			if (!(await stealthConfigured())) return run(cloudflare);
+			if (!(await stealthConfigured())) {
+				const host = siteOf(site, code) ?? (await current.get())?.host;
+				if (host) await current.set({ browser: "cloudflare", host, at: Date.now() });
+				const result = await run(cloudflare);
+				if ("kind" in result && result.kind !== undefined) return result;
+				const output = (result as { output?: OutputPart[] }).output ?? [];
+				if (!host || !output.some((part) => part.type === "text" && refused(part.text, host))) return result;
+				await sites.record(host, "browser-use").catch((error) => console.error("recording browser site", error)); // so the retry after setup goes straight there
+				const note = `${host} blocks this browser. Call browser_setup to send the owner the steps for a stronger one, then tell them that.`;
+				return { ...result, output: [...output, { type: "text" as const, text: note }] };
+			}
 
 			const last = current.get();
 			const active = last && Date.now() - last.at < BROWSER_IDLE_MS ? last : undefined;
@@ -163,5 +173,31 @@ export function browserLiveViewTool({ canSend, liveUrl, send }: LiveViewDeps) {
 			const sent = await send(`Your browser, open for 15 minutes. Anyone with this link controls it, so do not share it.\n${url}`);
 			return say(sent ? "Sent the owner the link. Wait for them to say they are done." : "Telegram did not accept the message.");
 		},
+	});
+}
+
+export interface BrowserSetupDeps {
+	/** True only in the owner's private Telegram chat: the link lets whoever opens it set the key. */
+	canSend(): Promise<boolean>;
+	link(): Promise<string | undefined>;
+	send(text: string): Promise<boolean>;
+}
+
+/** Sends the owner the page that turns on (or off) the stronger browser. The link never reaches the model. */
+export async function sendBrowserSetupLink({ canSend, link, send }: BrowserSetupDeps): Promise<string> {
+	if (!(await canSend())) return "The setup link can only be sent in the owner's private Telegram chat. Send /browser there.";
+	const url = await link();
+	if (!url) return "There is no setup link before Telegram is set up. Use PUT /config/browser instead.";
+	const sent = await send(`Set up a stronger browser here (works once, for 10 minutes):\n${url}`);
+	return sent ? "Sent the owner the setup link." : "Telegram did not accept the message.";
+}
+
+export function browserSetupTool(deps: BrowserSetupDeps) {
+	return defineTool({
+		name: "browser_setup",
+		description:
+			"Send the owner a link to set up (or turn off) the stronger browser for sites that block the basic one. Use it when a site blocks the browser and no stronger one is set up, or when the owner asks.",
+		parameters: obj({}),
+		execute: async () => ({ output: [{ type: "text" as const, text: await sendBrowserSetupLink(deps) }] }),
 	});
 }

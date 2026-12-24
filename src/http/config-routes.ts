@@ -130,20 +130,38 @@ async function stopRunningSessions(env: Env): Promise<void> {
 	}
 }
 
+/** Stores the key and/or proxy country. The same key again keeps the saved logins. */
+export async function saveBrowserKey(env: Env, apiKey?: string, country?: string): Promise<void> {
+	const workspace = env.IRIS_WORKSPACE.getByName("workspace");
+	if (apiKey !== undefined && apiKey !== (await workspace.getSecret(BROWSER_USE_KEY_SECRET))) {
+		await stopRunningSessions(env);
+		await workspace.deleteSetting(BROWSER_PROFILE_SETTING); // it belongs to the previous key's account
+		// proxyOnly: neither the model nor GET /secrets can read it back.
+		await workspace.setSecret(BROWSER_USE_KEY_SECRET, apiKey, { proxyOnly: true, agentReadable: false, source: "api" });
+	}
+	if (country !== undefined) await workspace.setSetting(BROWSER_COUNTRY_SETTING, country);
+}
+
+/** Goes back to Cloudflare's browser only. */
+export async function removeBrowserKey(env: Env): Promise<{ profileDeleted: boolean }> {
+	const workspace = env.IRIS_WORKSPACE.getByName("workspace");
+	await stopRunningSessions(env);
+	// Revoking access also removes the saved logins, while the key that can do it is still here.
+	const oldKey = await workspace.getSecret(BROWSER_USE_KEY_SECRET);
+	const profileId = (await workspace.getSetting(BROWSER_PROFILE_SETTING)) as string | undefined;
+	const profileDeleted = !profileId || (oldKey !== undefined && (await deleteBrowserProfile(oldKey, profileId).catch(() => false)));
+	await workspace.deleteSecret(BROWSER_USE_KEY_SECRET);
+	await workspace.deleteSetting(BROWSER_COUNTRY_SETTING);
+	await workspace.deleteSetting(BROWSER_PROFILE_SETTING);
+	await workspace.deleteSetting("browser_sites"); // also the way to undo a wrongly learned site
+	return { profileDeleted };
+}
+
 /** PUT turns Browser Use on (or changes its proxy country); DELETE goes back to Cloudflare's browser only. */
 export async function configBrowser(request: Request, env: Env, id: string): Promise<Response> {
 	const workspace = env.IRIS_WORKSPACE.getByName("workspace");
 	if (request.method === "DELETE") {
-		await stopRunningSessions(env);
-		// Revoking access also removes the saved logins, while the key that can do it is still here.
-		const oldKey = await workspace.getSecret(BROWSER_USE_KEY_SECRET);
-		const profileId = (await workspace.getSetting(BROWSER_PROFILE_SETTING)) as string | undefined;
-		const profileDeleted = !profileId || (oldKey !== undefined && (await deleteBrowserProfile(oldKey, profileId).catch(() => false)));
-		await workspace.deleteSecret(BROWSER_USE_KEY_SECRET);
-		await workspace.deleteSetting(BROWSER_COUNTRY_SETTING);
-		await workspace.deleteSetting(BROWSER_PROFILE_SETTING);
-		await workspace.deleteSetting("browser_sites"); // also the way to undo a wrongly learned site
-		return Response.json({ configured: false, profileDeleted });
+		return Response.json({ configured: false, ...(await removeBrowserKey(env)) });
 	}
 	if (request.method !== "PUT") return errorResponse(405, "method_not_allowed", "use PUT or DELETE", id);
 
@@ -160,14 +178,7 @@ export async function configBrowser(request: Request, env: Env, id: string): Pro
 	if (country !== undefined && (typeof country !== "string" || !/^[a-z]{2}$/.test(country))) {
 		return errorResponse(400, "bad_request", "country must be a two-letter lowercase code", id);
 	}
-	// The same key again (to change the country, say) keeps the saved logins.
-	if (apiKey !== undefined && apiKey.trim() !== (await workspace.getSecret(BROWSER_USE_KEY_SECRET))) {
-		await stopRunningSessions(env);
-		await workspace.deleteSetting(BROWSER_PROFILE_SETTING); // it belongs to the previous key's account
-		// proxyOnly: neither the model nor GET /secrets can read it back.
-		await workspace.setSecret(BROWSER_USE_KEY_SECRET, apiKey.trim(), { proxyOnly: true, agentReadable: false, source: "api" });
-	}
-	if (country !== undefined) await workspace.setSetting(BROWSER_COUNTRY_SETTING, country);
+	await saveBrowserKey(env, apiKey?.trim(), country);
 	return Response.json({
 		configured: (await workspace.getSecret(BROWSER_USE_KEY_SECRET)) !== undefined,
 		country: (await workspace.getSetting(BROWSER_COUNTRY_SETTING)) ?? DEFAULT_BROWSER_COUNTRY,
