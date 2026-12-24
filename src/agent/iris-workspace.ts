@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { BROWSER_PROFILE_SETTING, createBrowserProfile } from "../tools/browser-use";
 import type { BrowserName, SiteList } from "../tools/browser-router";
 import { SESSION_USER_ID_RE } from "@irisworks/iris-runtime/transport-types";
 import type { Env } from "../env";
@@ -200,6 +201,24 @@ export class IrisWorkspace extends DurableObject<Env> {
 	trackBrowserSession(id: string, running: boolean): void {
 		const others = this.browserSessions().filter((other) => other !== id);
 		this.setSetting("browser_sessions", running ? [...others, id] : others);
+	}
+
+	#creatingProfile?: Promise<string | undefined>;
+
+	/** The owner's Browser Use profile, created once. Without one the browser still works; logins are just not kept. */
+	browserProfile(apiKey: string): Promise<string | undefined> {
+		const saved = this.getSetting(BROWSER_PROFILE_SETTING) as string | undefined;
+		if (saved) return Promise.resolve(saved);
+		// Shared while in flight, so two conversations do not each make one.
+		this.#creatingProfile ??= createBrowserProfile(apiKey)
+			.then((id) => (this.setSetting(BROWSER_PROFILE_SETTING, id), id))
+			.catch((error) => void console.error("no browser profile", error))
+			.finally(() => (this.#creatingProfile = undefined));
+		return this.#creatingProfile;
+	}
+
+	forgetBrowserProfile(): void {
+		this.deleteSetting(BROWSER_PROFILE_SETTING);
 	}
 
 	/** Which browser each site needs, as learned by the browser router. */

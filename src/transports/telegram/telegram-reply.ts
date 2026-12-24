@@ -159,8 +159,10 @@ export class TelegramReplies {
 	}
 
 	/** A short plain-text notice (command acknowledgements). */
-	notice(text: string): Promise<boolean> {
-		return callTelegram(this.api, "sendMessage", { ...this.#to(), text: redactKnownSecrets(text) });
+	notice(text: string, { preview = true } = {}): Promise<boolean> {
+		// Without a preview Telegram does not fetch the link itself, which matters when the link is a credential.
+		const options = preview ? {} : { link_preview_options: { is_disabled: true } };
+		return callTelegram(this.api, "sendMessage", { ...this.#to(), text: redactKnownSecrets(text), ...options });
 	}
 
 	/** Sends an approval prompt and returns its Telegram message id so only a direct reply can approve it. */

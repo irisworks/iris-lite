@@ -139,3 +139,29 @@ export function stopBrowserTool(stop: () => Promise<void>) {
 		},
 	});
 }
+
+export interface LiveViewDeps {
+	/** True only in the owner's private Telegram chat: the link controls the browser and its logins. */
+	canSend(): Promise<boolean>;
+	/** The link to this conversation's open cloud browser, if there is one. */
+	liveUrl(): Promise<string | undefined>;
+	send(text: string): Promise<boolean>;
+}
+
+/** Hands the browser to the owner for an OTP, password or CAPTCHA. The link never reaches the model. */
+export function browserLiveViewTool({ canSend, liveUrl, send }: LiveViewDeps) {
+	return defineTool({
+		name: "browser_live_view",
+		description:
+			"Send the owner a link to watch and control the open browser, for an OTP, a password, a CAPTCHA or anything they should do themselves. Then wait for them to say they are done; do not stop the browser meanwhile.",
+		parameters: obj({}),
+		execute: async () => {
+			const say = (text: string) => ({ output: [{ type: "text" as const, text }] });
+			if (!(await canSend())) return say("A live link can only be sent in the owner's private Telegram chat.");
+			const url = await liveUrl();
+			if (!url) return say("There is no live link: it needs an open Browser Use browser.");
+			const sent = await send(`Your browser, open for 15 minutes. Anyone with this link controls it, so do not share it.\n${url}`);
+			return say(sent ? "Sent the owner the link. Wait for them to say they are done." : "Telegram did not accept the message.");
+		},
+	});
+}

@@ -22,7 +22,7 @@ function setup() {
 		const response = await configBrowser(new Request("https://x/config/browser", { method, body: body === undefined ? undefined : JSON.stringify(body) }), env, "id");
 		return { status: response.status, body: (await response.json()) as Record<string, unknown> };
 	};
-	return { call, secrets, running, flags };
+	return { call, secrets, running, flags, settings };
 }
 
 describe("PUT /config/browser", () => {
@@ -57,10 +57,25 @@ describe("PUT /config/browser", () => {
 		expect(running).toEqual([]);
 	});
 
+	it("DELETE also removes the saved logins, and the same key again keeps them", async () => {
+		const { call, settings } = setup();
+		const fetcher = vi.fn(async (_url: unknown, _init?: RequestInit) => new Response("ok"));
+		vi.stubGlobal("fetch", fetcher);
+		await call("PUT", { apiKey: "bu_key" });
+		settings.set("browser_profile", "p1");
+		await call("PUT", { apiKey: "bu_key", country: "us" });
+		expect(settings.get("browser_profile")).toBe("p1");
+		await call("DELETE");
+		vi.unstubAllGlobals();
+		expect(fetcher.mock.calls.at(-1)?.[1]?.method).toBe("DELETE");
+		expect(String(fetcher.mock.calls.at(-1)?.[0])).toContain("/profiles/p1");
+		expect(settings.has("browser_profile")).toBe(false);
+	});
+
 	it("DELETE turns it off", async () => {
 		const { call, secrets } = setup();
 		await call("PUT", { apiKey: "bu_key", country: "us" });
-		expect((await call("DELETE")).body).toEqual({ configured: false });
+		expect((await call("DELETE")).body).toEqual({ configured: false, profileDeleted: true });
 		expect(secrets.size).toBe(0);
 	});
 });
