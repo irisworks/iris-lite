@@ -143,8 +143,16 @@ export class IrisChannel extends DurableObject<Env> {
 		return id;
 	}
 
+	/** Stops every task with work under way, and the active one. */
+	async #abortAll(): Promise<void> {
+		const busy = (await this.harness.pending()).map((operation) => operation.session);
+		await Promise.all([...new Set([this.#tasks.active(), ...busy])].map((id) => this.harness.session(id).abort()));
+	}
+
 	/** Starts the task's context afresh. */
 	async #reset(task: string, handoff?: string): Promise<void> {
+		// An approval row does not name its task, so a reset that drops one stops every run rather than strand it.
+		if (this.#approvals.hasPending()) await this.#abortAll();
 		this.#approvals.clear();
 		await this.harness.session(task).reset(handoff);
 	}
@@ -286,7 +294,7 @@ export class IrisChannel extends DurableObject<Env> {
 						await session.abort();
 						await this.#reset(task);
 					},
-					stop: () => (this.#approvals.clear(), session.abort()),
+					stop: () => this.abort(),
 					compact: async () => (await this.harness.conversation(task)).compact(undefined, BACKGROUND_CONTEXT),
 				},
 				replies && ((text) => replies.notice(text)),
@@ -432,7 +440,7 @@ export class IrisChannel extends DurableObject<Env> {
 			this.ctx.storage.kv.delete(RUN_WATCHDOG_UNTIL_KEY);
 			// A run waiting on the owner is not hung (it may wait 24 h); the model request after the answer re-arms this.
 			if (!this.#approvals.hasPending() && (await this.harness.pending()).length > 0) {
-				await this.harness.abort();
+				await this.#abortAll();
 				const sent = this.#replies()?.notice(EMPTY_ANSWER_REPLY);
 				if (sent) this.ctx.waitUntil(sent);
 			}
@@ -443,10 +451,11 @@ export class IrisChannel extends DurableObject<Env> {
 	/** Wakes the conversation object without submitting a message. */
 	warm(): void {}
 
-	/** Aborts the conversation's active agent turn. */
-	abort(): Promise<boolean> {
+	/** Aborts the conversation's running agent turns, in every task. */
+	async abort(): Promise<boolean> {
 		this.#approvals.clear();
-		return this.harness.abort();
+		await this.#abortAll();
+		return true;
 	}
 
 	// shortcut: nothing writes "userId" yet (the sessions API, M1.8, will); Telegram's owner is fixed.
@@ -628,7 +637,7 @@ export class IrisChannel extends DurableObject<Env> {
 	async deleteConversation(): Promise<void> {
 		// A running turn would open a new session behind the close, so it ends first.
 		this.#approvals.clear();
-		await this.harness.abort().catch((error) => console.error("could not stop the running turn", error));
+		await this.#abortAll().catch((error) => console.error("could not stop the running turn", error));
 		// Before the wipe, which forgets the session that would otherwise keep billing.
 		await this.#stealth?.close().catch((error) => console.error("could not stop the browser", error));
 		await this.ctx.storage.deleteAll();
@@ -711,10 +720,9 @@ export class IrisChannel extends DurableObject<Env> {
 		}
 	}
 
-	/** Pi abort(): stops the active task's in-flight run, cleanly. */
+	/** Pi abort(): stops the in-flight runs, cleanly. */
 	stopConversation(): Promise<boolean> {
-		this.#approvals.clear();
-		return this.harness.session(this.#tasks.active()).abort();
+		return this.abort();
 	}
 
 	/** Pi reset(): starts the active task's context afresh. Old entries stay stored behind the reset marker; messages() (getHistory) only sees what comes after it. */

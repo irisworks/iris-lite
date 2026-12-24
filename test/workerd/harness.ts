@@ -72,6 +72,8 @@ export interface HarnessOptions {
 	persistPath?: string;
 	/** Merged over the defaults (IRIS_API_TOKEN, IRIS_MODEL_PROVIDER: "stub"); set IRIS_MODEL_PROVIDER to override the stub. */
 	bindings?: Record<string, string>;
+	/** Answers the Worker's own outbound requests, in place of the network. */
+	outboundService?: () => Promise<never>;
 	/** Rebuilds the Worker bundle fresh instead of reusing the cached one - simulateRedeploy's own flag. */
 	freshBuild?: boolean;
 }
@@ -101,6 +103,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
 		// validate that a binding or source was given.
 		ai: { binding: "AI" },
 		bindings,
+		...(options.outboundService ? { outboundService: options.outboundService } : {}),
 	});
 
 	function callRoute(path: string, init: RequestInit = {}): Promise<Response> {
