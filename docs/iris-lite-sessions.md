@@ -19,6 +19,12 @@ task is active: messages, commands, `history`, `stream`, `reset` and
 runs in the task whose agent scheduled it; one from `POST /event` runs in the
 first task, and so does a chat's history from before tasks.
 
+A message to an idle conversation may be moved to another task, or a new one,
+by a small router model on Workers AI (see [Telegram](iris-lite-telegram)). The
+`message` and `operations` responses carry `task`, the number of the task that
+answered, and `message` also carries `switchedFrom` when the router moved it.
+Switch back with the route below. A retried request is never moved again.
+
 `GET /sessions/:id/tasks` answers `{ tasks: [{ n, title, active }] }`. `POST
 /sessions/:id/tasks` (optional `{ title }`) starts a task, makes it active and
 answers `201` with it; it has no idempotency key, so a retried request starts

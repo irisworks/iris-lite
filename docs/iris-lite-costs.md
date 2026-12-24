@@ -44,6 +44,9 @@ and it's what the install routes assume.
   Gateway credits) even within the free allocation. See
   [Cloudflare's current Workers AI pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/)
   for per-model Neuron rates, since they vary by model and change over time.
+- **Task router**: most messages to an idle chat also make one short call to
+  `@cf/meta/llama-3.1-8b-instruct-fp8` on Workers AI, whichever provider the
+  chat uses.
 
 These figures come from Cloudflare's own published pricing at the time this
 page was written - check [Cloudflare's current Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/)

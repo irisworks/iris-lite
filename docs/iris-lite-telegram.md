@@ -40,8 +40,14 @@ a long quiet may take a moment longer. The conversation sends its own reply, so 
   tool call), the chat gets "I could not finish that. Please try again." instead of silence, and the Worker
   log gets a line `telegram answer <n> had no text (stopReason=... parts=...)`. A run that fails
   outright (the model errors) still sends nothing; see [Troubleshooting](iris-lite-troubleshooting).
+- **Automatic tasks.** Before a message to an idle chat is run, a small model on Workers AI (even when
+  the chat model is from another provider) is shown the task list and the current task's last messages,
+  and may move the message to another task or a new one. The chat is told, and `/back` returns to the
+  previous task; send the message again to run it there. Replies to a message, messages of one or two
+  short words, and the first message after `/new`, `/switch` or `/back` are not moved. If the model fails
+  or takes over 5 seconds, the message stays on the current task.
 - **Commands.** `/new [title]` starts a task with a clean context, `/tasks` lists the chat's tasks and
-  `/switch <number>` goes back to one. `/reset` starts the current task over, `/compact` summarises its
+  `/switch <number>` goes back to one. `/back` undoes an automatic switch. `/reset` starts the current task over, `/compact` summarises its
   history and `/stop` stops all running work. The model never sees them. A message sent while the agent is working joins
   that work after its current tool step.
 - **Files.** A document, photo (the largest size), voice note, audio or video is downloaded by the
