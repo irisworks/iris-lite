@@ -137,6 +137,7 @@ export async function configBrowser(request: Request, env: Env, id: string): Pro
 		await stopRunningSessions(env);
 		await workspace.deleteSecret(BROWSER_USE_KEY_SECRET);
 		await workspace.deleteSetting(BROWSER_COUNTRY_SETTING);
+		await workspace.deleteSetting("browser_sites"); // also the way to undo a wrongly learned site
 		return Response.json({ configured: false });
 	}
 	if (request.method !== "PUT") return errorResponse(405, "method_not_allowed", "use PUT or DELETE", id);
