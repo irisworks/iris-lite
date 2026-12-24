@@ -168,15 +168,10 @@ export class IrisChannel extends DurableObject<Env> {
 
 	/** Starts the task's context afresh, first stopping its run when `stop` is set. */
 	async #reset(task: string, { handoff, stop = false }: { handoff?: string; stop?: boolean } = {}): Promise<void> {
-		// An approval row does not name its task, but it belongs to a run: an idle task beside a running one does not own it.
-		const running = (await this.harness.pending()).map((operation) => operation.session);
-		if (!running.length || running.includes(task)) {
-			// Dropping one stops every run rather than strand it.
-			if (this.#approvals.hasPending()) await this.#abortAll();
-			this.#approvals.clear();
-		}
 		const session = this.harness.session(task);
-		if (stop) await session.abort();
+		// A run parked on an approval is stopped, not stranded. Other tasks keep theirs.
+		if (stop || this.#approvals.waiting().has(task)) await session.abort();
+		this.#approvals.clear(task);
 		await session.reset(handoff);
 	}
 
@@ -471,8 +466,10 @@ export class IrisChannel extends DurableObject<Env> {
 		if (watchdogUntil !== undefined && now >= watchdogUntil) {
 			this.ctx.storage.kv.delete(RUN_WATCHDOG_UNTIL_KEY);
 			// A run waiting on the owner is not hung (it may wait 24 h); the model request after the answer re-arms this.
-			if (!this.#approvals.hasPending() && (await this.harness.pending()).length > 0) {
-				await this.#abortAll();
+			const waiting = this.#approvals.waiting();
+			const hung = [...new Set((await this.harness.pending()).map((operation) => operation.session))].filter((id) => !waiting.has(id));
+			if (hung.length) {
+				await Promise.all(hung.map((id) => this.harness.session(id).abort()));
 				const sent = this.#replies()?.notice(EMPTY_ANSWER_REPLY);
 				if (sent) this.ctx.waitUntil(sent);
 			}
@@ -539,7 +536,13 @@ export class IrisChannel extends DurableObject<Env> {
 		fileTools: fileTools(this.#workspace),
 		bash: this.env.IRIS_SANDBOX_ENABLED === "true" ? (command) => this.#runInSandbox(command) : undefined,
 		browserTool: this.#browserTool(),
-		stopBrowser: this.#browser ? () => this.#stopBrowsers() : undefined,
+		stopBrowser: this.#browser
+			? async () => {
+					// shortcut: one browser per chat, so it stays open while another task has a run; give each task its own if they clash.
+					if (new Set((await this.harness.pending()).map((operation) => operation.session)).size > 1) return "Left open: another task is running.";
+					await this.#stopBrowsers();
+				}
+			: undefined,
 		browserSetup: this.#browser ? this.#browserSetup() : undefined,
 		liveView: this.#browser
 			? { canSend: () => this.#canAskApproval(), liveUrl: () => this.#liveUrl(), send: async (text) => (await this.#replies()?.notice(text, { preview: false })) ?? false }

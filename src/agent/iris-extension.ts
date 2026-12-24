@@ -28,7 +28,7 @@ export interface IrisExtensionOptions {
 	/** The Browser Run tool, when the Worker has browser bindings. */
 	browserTool?: ToolRegistration;
 	/** Closes the conversation's browser; adds the stop_browser tool. */
-	stopBrowser?: () => Promise<void>;
+	stopBrowser?: () => Promise<string | void>;
 	/** Lets the owner take over the cloud browser; adds the browser_live_view tool. */
 	liveView?: LiveViewDeps;
 	/** Sends the owner the browser setup page; adds the browser_setup tool. */
