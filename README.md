@@ -55,10 +55,6 @@ you do not replace someone else's deploy.
 The [Deploy to Cloudflare button](docs/iris-lite-deploy-button.md) copies
 [`template/`](template/) into your own GitHub repo and deploys it.
 
-> **Heads up:** the template installs `@irisworks/iris-lite` from npm, and the
-> package has not been published yet, so the button fails at the install step
-> until it is. Use the script above for now.
-
 ## Talking to Iris
 
 **Telegram.** Message your bot. It answers only its owner, in private chats,
