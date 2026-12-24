@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ToolRegistration } from "@earendil-works/pi-durable";
-import { browserLiveViewTool, chooseBrowser, listed, routedBrowserTool, siteOf, stopBrowserTool, type CurrentBrowser, type SiteList } from "../../src/tools/browser-router";
+import { sendBrowserSetupLink, browserLiveViewTool, chooseBrowser, listed, routedBrowserTool, siteOf, stopBrowserTool, type CurrentBrowser, type SiteList } from "../../src/tools/browser-router";
 
 type Result = { output: { text: string }[] };
 const fake = (label: string) => ({ name: "browser", description: "d", execute: vi.fn(async () => ({ output: [{ type: "text", text: label }] })) }) as unknown as ToolRegistration;
@@ -143,5 +143,27 @@ describe("browserLiveViewTool", () => {
 		const { send, said } = await view(true);
 		expect(send).not.toHaveBeenCalled();
 		expect(said).toContain("no live link");
+	});
+});
+
+describe("browser setup", () => {
+	const deps = (canSend: boolean) => ({ canSend: async () => canSend, link: async () => "https://x/browser/setup#secret", send: vi.fn(async (_t: string) => true) });
+
+	it("sends the link to the owner and keeps it from the model", async () => {
+		const d = deps(true);
+		expect(await sendBrowserSetupLink(d)).not.toContain("secret");
+		expect(d.send.mock.calls[0][0]).toContain("#secret");
+	});
+
+	it("sends nothing outside the owner's private chat", async () => {
+		const d = deps(false);
+		await sendBrowserSetupLink(d);
+		expect(d.send).not.toHaveBeenCalled();
+	});
+
+	it("offers setup when a site blocks and no key is set", async () => {
+		const { tool } = setup({ configured: false, cloudflare: fake("HTTP ERROR 403") });
+		const result = await run(tool, { code: "x", site: "shop.example" });
+		expect(result.output.at(-1)?.text).toContain("browser_setup");
 	});
 });

@@ -2,6 +2,7 @@ import { DEFAULT_MAX_UPLOAD_BYTES } from "@irisworks/iris-runtime/api-helpers";
 import { parseEvent } from "@irisworks/iris-runtime/event-format";
 import { authorize } from "./http/auth";
 import { readCapped } from "./http/body";
+import { BROWSER_SETUP_PATH, browserSetup } from "./http/browser-setup";
 import { CONFIG_BROWSER_PATH, CONFIG_MODEL_PATH, configBrowser, configModel } from "./http/config-routes";
 import {
 	getHistory,
@@ -88,6 +89,8 @@ async function route(request: Request, env: Env, id: string): Promise<Response> 
 	switch (pathname) {
 		case "/event":
 			return addEvent(request, env, id);
+		case BROWSER_SETUP_PATH:
+			return browserSetup(request, env, id);
 		case "/telegram/webhook":
 			return telegramWebhook(request, env, id);
 		case "/telegram/claim":

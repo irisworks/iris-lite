@@ -20,10 +20,10 @@ export function chatTarget(name: string | undefined): ChatTarget | undefined {
 	return { chatId: (m[1] ? -1 : 1) * Number(m[2]), ...(m[3] === undefined ? {} : { threadId: Number(m[3]) }) };
 }
 
-/** The command in a message, if it is one of ours: `/reset`, `/stop@my_bot` (group form) or `/compact`. */
-export function commandOf(text: string): "reset" | "stop" | "compact" | undefined {
-	const m = /^\/(reset|stop|compact)(?:@\w+)?(?:\s|$)/i.exec(text.trim());
-	return m?.[1].toLowerCase() as "reset" | "stop" | "compact" | undefined;
+/** The command in a message, if it is one of ours: `/reset`, `/stop@my_bot` (group form), `/compact` or `/browser`. */
+export function commandOf(text: string): "reset" | "stop" | "compact" | "browser" | undefined {
+	const m = /^\/(reset|stop|compact|browser)(?:@\w+)?(?:\s|$)/i.exec(text.trim());
+	return m?.[1].toLowerCase() as "reset" | "stop" | "compact" | "browser" | undefined;
 }
 
 /** The text parts of a pi-ai assistant message, joined. Empty for a tool-calling message with no text. */
@@ -201,7 +201,8 @@ export class TelegramReplies {
 	}
 }
 
-export type Command = NonNullable<ReturnType<typeof commandOf>>;
+/** The commands `runCommand` acknowledges; `/browser` answers with its own message. */
+export type Command = Exclude<NonNullable<ReturnType<typeof commandOf>>, "browser">;
 
 const ACK: Record<Command, string> = { reset: "Started a new conversation.", stop: "Stopped.", compact: "Compacting the conversation." };
 
