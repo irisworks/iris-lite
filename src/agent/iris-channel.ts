@@ -2,7 +2,7 @@ import { Workspace } from "@cloudflare/computer";
 import { DurableObject } from "cloudflare:workers";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { redactKnownSecrets, registerSecretValue } from "@irisworks/iris-runtime/redact";
-import { withReplyContext } from "@irisworks/iris-runtime/telegram-format";
+import { TG_MAX_CHARS, withReplyContext } from "@irisworks/iris-runtime/telegram-format";
 import { Harness, type ConversationView, type ConversationWatch } from "@earendil-works/pi-durable";
 import { Browser, browserRun } from "agents/browser";
 import { browserTool } from "agents/browser/pi";
@@ -63,6 +63,9 @@ const BROWSER_MAX_MINUTES = 240; // Browser Use's own maximum: an active task is
 function webSearchProviderOption(value: string | undefined): { provider: "ceramic" | "exa" | "linkup" } | Record<string, never> {
 	return value !== undefined && WEB_SEARCH_PROVIDERS.has(value) ? { provider: value as "ceramic" | "exa" | "linkup" } : {};
 }
+
+/** A task title as shown: masked first, then cut. */
+const titleOf = (text: string) => redactKnownSecrets(text).replace(/\s+/g, " ").trim().slice(0, MAX_TASK_TITLE);
 
 /**
  * One IrisChannel per conversation. Wraps PiHarness so it can run an AI
@@ -140,14 +143,15 @@ export class IrisChannel extends DurableObject<Env> {
 	/** Starts a new task and makes it the active one. */
 	async newTask(title = ""): Promise<TaskInfo> {
 		const { id } = await this.harness.sessions.create();
-		this.#tasks.use(id, title.replace(/\s+/g, " ").trim().slice(0, MAX_TASK_TITLE));
-		return this.#tasks.list().find((task) => task.active)!;
+		// Stored whole: cutting it first could split a secret, which then would not be masked.
+		this.#tasks.use(id, title);
+		return (await this.listTasks()).find((task) => task.active)!;
 	}
 
 	/** This chat's tasks, in number order. */
 	async listTasks(): Promise<TaskInfo[]> {
 		await this.#loadSecrets();
-		return this.#tasks.list().map((task) => ({ ...task, title: redactKnownSecrets(task.title) }));
+		return this.#tasks.list().map((task) => ({ ...task, title: titleOf(task.title) }));
 	}
 
 	/** Makes task number `n` the active one; false when there is none. */
@@ -157,7 +161,10 @@ export class IrisChannel extends DurableObject<Env> {
 
 	async #tasksText(): Promise<string> {
 		const lines = (await this.listTasks()).map((task) => `${task.n}. ${task.title || "Untitled"}${task.active ? " (current)" : ""}`);
-		return `${lines.join("\n")}\n\n/switch <number> goes to a task, /new starts one.`;
+		const text = () => `${lines.join("\n")}\n\n/switch <number> goes to a task, /new starts one.`;
+		// One Telegram message: the oldest idle tasks drop off the list, and keep their numbers.
+		while (text().length > TG_MAX_CHARS) lines.splice(lines[0].endsWith("(current)") ? 1 : 0, 1);
+		return text();
 	}
 
 	/** Stops every task with work under way, and the active one. */
