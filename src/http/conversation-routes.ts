@@ -44,13 +44,14 @@ export async function postMessage(request: Request, env: Env, requestId: string,
 
 	const channel = env.IRIS_CHANNEL.getByName(sessionId);
 	// accepted is false when this operation id was already submitted - a retry, not a new run either way.
-	await channel.submitMessage(body.text, requestId);
+	// Which task answers, and the one the router left, if it switched.
+	const { task, switchedFrom } = await channel.submitMessage(body.text, requestId);
 
-	if (body.wait === false) return Response.json({ operationId: requestId }, { status: 202 });
+	if (body.wait === false) return Response.json({ operationId: requestId, task, switchedFrom }, { status: 202 });
 
 	try {
 		const result = await channel.waitForMessage(requestId, DEFAULT_MESSAGE_TIMEOUT_MS);
-		return Response.json({ text: result.text, sessionId, status: result.status, reason: result.reason, detail: result.detail });
+		return Response.json({ text: result.text, sessionId, status: result.status, reason: result.reason, detail: result.detail, task, switchedFrom });
 	} catch {
 		// The wait's AbortSignal fired - the run is still going, not failed.
 		return errorResponse(504, "timeout", "session message timed out", requestId);

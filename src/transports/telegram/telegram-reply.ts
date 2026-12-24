@@ -20,11 +20,11 @@ export function chatTarget(name: string | undefined): ChatTarget | undefined {
 	return { chatId: (m[1] ? -1 : 1) * Number(m[2]), ...(m[3] === undefined ? {} : { threadId: Number(m[3]) }) };
 }
 
-type CommandName = "reset" | "stop" | "compact" | "browser" | "new" | "tasks" | "switch";
+type CommandName = "reset" | "stop" | "compact" | "browser" | "new" | "tasks" | "switch" | "back";
 
 /** The command in a message, if it is one of ours: `/reset`, `/stop@my_bot` (group form), `/new title`, ... */
 export function commandOf(text: string): CommandName | undefined {
-	const m = /^\/(reset|stop|compact|browser|new|tasks|switch)(?:@\w+)?(?:\s|$)/i.exec(text.trim());
+	const m = /^\/(reset|stop|compact|browser|new|tasks|switch|back)(?:@\w+)?(?:\s|$)/i.exec(text.trim());
 	return m?.[1].toLowerCase() as CommandName | undefined;
 }
 
