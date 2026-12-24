@@ -39,6 +39,8 @@ import { diffView, formatSse, redactEvent, SSE_PING } from "./stream";
 import { chatTarget, commandOf, deliverAnswer, EMPTY_ANSWER_REPLY, MODEL_ERROR_REPLY, runCommand, TelegramReplies } from "../transports/telegram/telegram-reply";
 import { availableSkills } from "../skills";
 import { runCodeBackend, runCodeTool } from "../tools/run-code";
+import { routedBrowserTool, stopBrowserTool } from "../tools/browser-router";
+import { BROWSER_COUNTRY_SETTING, BROWSER_USE_KEY_SECRET, browserUseBinding, DEFAULT_BROWSER_COUNTRY } from "../tools/browser-use";
 import { runSandboxCommand, SANDBOX_IDLE_MS, stopSandbox } from "../tools/sandbox";
 import { SERVICES } from "../tools/service-fetch";
 
@@ -47,6 +49,9 @@ const WEB_SEARCH_PROVIDERS = new Set(["ceramic", "exa", "linkup"]);
 const SANDBOX_IDLE_UNTIL_KEY = "sandbox_idle_until";
 const RUN_WATCHDOG_UNTIL_KEY = "run_watchdog_until";
 const RUN_WATCHDOG_MS = 90_000;
+const BROWSER_IDLE_UNTIL_KEY = "browser_idle_until";
+const BROWSER_IDLE_MS = 15 * 60_000;
+const BROWSER_MAX_MINUTES = 240; // Browser Use's own maximum: an active task is never cut off
 
 // { provider } when IRIS_WEB_SEARCH_PROVIDER names one web_search accepts, otherwise {}: an
 // unset or unrecognized value falls through to the Web Search API's own default (ceramic)
@@ -122,6 +127,49 @@ export class IrisChannel extends DurableObject<Env> {
 
 	readonly #browser =
 		this.env.BROWSER && this.env.LOADER ? { browser: new Browser({ provider: browserRun(this.env.BROWSER) }), loader: this.env.LOADER } : undefined;
+
+	// Browser Use, for sites that refuse Cloudflare's browser. It makes no call until PUT /config/browser sets a key.
+	readonly #stealth =
+		this.#browser &&
+		new Browser({
+			name: "stealth",
+			provider: browserRun(
+				browserUseBinding({
+					settings: () => this.#browserUseSettings(),
+					track: async (id, running) => this.env.IRIS_WORKSPACE.getByName("workspace").trackBrowserSession(id, running),
+					timeoutMinutes: BROWSER_MAX_MINUTES,
+				}),
+			),
+		});
+
+	async #browserUseSettings(): Promise<{ apiKey: string; country: string }> {
+		const workspace = this.env.IRIS_WORKSPACE.getByName("workspace");
+		const apiKey = await workspace.getSecret(BROWSER_USE_KEY_SECRET);
+		if (!apiKey) throw new Error("Browser Use is not configured.");
+		registerSecretValue(apiKey);
+		const country = (await workspace.getSetting(BROWSER_COUNTRY_SETTING)) as string | undefined;
+		return { apiKey, country: country ?? DEFAULT_BROWSER_COUNTRY };
+	}
+
+	async #armBrowserIdle(): Promise<void> {
+		this.ctx.storage.kv.put(BROWSER_IDLE_UNTIL_KEY, Date.now() + BROWSER_IDLE_MS);
+		await this.#scheduleEarliestAlarm();
+	}
+
+	async #stopBrowsers(): Promise<void> {
+		this.ctx.storage.kv.delete(BROWSER_IDLE_UNTIL_KEY);
+		await Promise.all([this.#browser?.browser.close(), this.#stealth?.close()]);
+	}
+
+	#browserTool() {
+		if (!this.#browser || !this.#stealth) return undefined;
+		return routedBrowserTool({
+			cloudflare: browserTool(this.#browser),
+			stealth: browserTool({ browser: this.#stealth, loader: this.#browser.loader }),
+			stealthConfigured: async () => (await this.env.IRIS_WORKSPACE.getByName("workspace").getSecret(BROWSER_USE_KEY_SECRET)) !== undefined,
+			touchStealth: () => this.#armBrowserIdle(),
+		});
+	}
 
 	/**
 	 * A scheduled event arrives as a message. `operationId` is the same on a retried alarm, so Pi stores it once;
@@ -274,11 +322,11 @@ export class IrisChannel extends DurableObject<Env> {
 		await this.#scheduleEarliestAlarm();
 	}
 
-	/** This object has one alarm; both the sandbox idle stop and the run watchdog share it, whichever is sooner. */
+	/** This object has one alarm; the sandbox and browser idle stops and the run watchdog share it, whichever is sooner. */
 	async #scheduleEarliestAlarm(): Promise<void> {
-		const due = [this.ctx.storage.kv.get<number>(SANDBOX_IDLE_UNTIL_KEY), this.ctx.storage.kv.get<number>(RUN_WATCHDOG_UNTIL_KEY)].filter(
-			(value): value is number => typeof value === "number",
-		);
+		const due = [SANDBOX_IDLE_UNTIL_KEY, RUN_WATCHDOG_UNTIL_KEY, BROWSER_IDLE_UNTIL_KEY]
+			.map((key) => this.ctx.storage.kv.get<number>(key))
+			.filter((value): value is number => typeof value === "number");
 		if (due.length) await this.ctx.storage.setAlarm(Math.min(...due));
 	}
 
@@ -289,6 +337,11 @@ export class IrisChannel extends DurableObject<Env> {
 		if (sandboxUntil !== undefined && now >= sandboxUntil) {
 			this.ctx.storage.kv.delete(SANDBOX_IDLE_UNTIL_KEY);
 			await stopSandbox(this.ctx.container);
+		}
+		const browserUntil = this.ctx.storage.kv.get<number>(BROWSER_IDLE_UNTIL_KEY);
+		if (browserUntil !== undefined && now >= browserUntil) {
+			this.ctx.storage.kv.delete(BROWSER_IDLE_UNTIL_KEY);
+			await this.#stealth?.close().catch((error) => console.error("could not stop the idle browser", error));
 		}
 		const watchdogUntil = this.ctx.storage.kv.get<number>(RUN_WATCHDOG_UNTIL_KEY);
 		if (watchdogUntil !== undefined && now >= watchdogUntil) {
@@ -356,7 +409,8 @@ export class IrisChannel extends DurableObject<Env> {
 		schedules: this.ctx.id.name ? this.#schedulesFor(this.ctx.id.name) : undefined,
 		fileTools: fileTools(this.#workspace),
 		bash: this.env.IRIS_SANDBOX_ENABLED === "true" ? (command) => this.#runInSandbox(command) : undefined,
-		browserTool: this.#browser ? browserTool(this.#browser) : undefined,
+		browserTool: this.#browserTool(),
+		stopBrowser: this.#browser ? () => this.#stopBrowsers() : undefined,
 		runCodeTool: this.env.LOADER ? runCodeTool(this.#workspace) : undefined,
 		webFetchTool: webFetchTool({ binding: this.env.AI }),
 		webSearchTool: webSearchTool({ binding: this.env.AI, ...webSearchProviderOption(this.env.IRIS_WEB_SEARCH_PROVIDER) }),
@@ -469,17 +523,23 @@ export class IrisChannel extends DurableObject<Env> {
 		// No maxTurns: no tool-round cap, matching core.
 		defaults: { model: this.#models.model },
 	});
-	readonly lifecycle = this.#browser
-		? Lifecycle.install(this).use(this.#browser.browser).use(this.harness)
-		: Lifecycle.install(this).use(this.harness);
+	readonly lifecycle =
+		this.#browser && this.#stealth
+			? Lifecycle.install(this).use(this.#browser.browser).use(this.#stealth).use(this.harness)
+			: Lifecycle.install(this).use(this.harness);
 
 	readonly #approvals = new ApprovalStore(this.ctx.storage.sql, (taskId, key, approved) =>
 		this.harness.signal(taskId, CommandApproval, key, { approved }),
 	);
 
 	/** Wipes every table in this object - pi's own, iris_memory, the workspace files. Called by IrisWorkspace.deleteSession(); idempotent, since wiping an already-empty object is a no-op. */
-	deleteConversation(): void {
-		this.ctx.storage.deleteAll();
+	async deleteConversation(): Promise<void> {
+		// A running turn would open a new session behind the close, so it ends first.
+		this.#approvals.clear();
+		await this.harness.abort().catch((error) => console.error("could not stop the running turn", error));
+		// Before the wipe, which forgets the session that would otherwise keep billing.
+		await this.#stealth?.close().catch((error) => console.error("could not stop the browser", error));
+		await this.ctx.storage.deleteAll();
 	}
 
 	/** This conversation's chat id and the claimed owner's, for the approval-only-in-the-owner's-private-chat check. Undefined when either is unknowable (not Telegram, no destination, no claimed owner). */
