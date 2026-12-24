@@ -1,0 +1,85 @@
+// The router in a real conversation object: it moves an idle chat's message, says so, and can be undone. The
+// router model, the chat model and the Bot API are one fake outbound endpoint.
+import { Response } from "miniflare";
+import { afterEach, describe, expect, it } from "vitest";
+import { createHarness, type Harness } from "./harness";
+
+type Channel = { receiveTelegram(text: string, operationId: string): Promise<void> };
+
+describe("task router", () => {
+	let harness: Harness;
+	afterEach(() => harness?.dispose());
+
+	/** A private chat whose router answers `route.answer`. */
+	async function open() {
+		const sent: string[] = [];
+		const route = { answer: "current" as string | undefined, asked: 0 };
+		harness = await createHarness({
+			fakeAi: true,
+			bindings: { TELEGRAM_BOT_TOKEN: "bot-token" },
+			outboundService: async (request) => {
+				if (request.url === "https://ai.test/run") {
+					route.asked++;
+					if (route.answer === undefined) return new Response("broken", { status: 500 });
+					return new Response(JSON.stringify({ response: route.answer }));
+				}
+				const { text } = JSON.parse(await request.text()) as { text?: string };
+				if (text) sent.push(text);
+				return new Response(JSON.stringify({ ok: true, result: { message_id: 1 } }));
+			},
+		});
+		const channel = (await harness.stub("IRIS_CHANNEL", "tg-42")) as unknown as Channel;
+		let update = 0;
+		const say = (text: string, operationId = `u${++update}`) => channel.receiveTelegram(text, operationId);
+		/** A message, waiting for the stub model's answer. */
+		const ask = async (text: string, operationId?: string) => {
+			const answers = () => sent.filter((s) => s.startsWith("Hello")).length;
+			const before = answers();
+			await say(text, operationId);
+			await expect.poll(answers, { timeout: 10_000 }).toBeGreaterThan(before);
+		};
+		return { sent, route, say, ask };
+	}
+
+	it("starts and switches tasks, announces it, and /back undoes it", async () => {
+		const { sent, route, say, ask } = await open();
+		await ask("find flights to Tokyo");
+		expect(route.asked).toBe(0); // nothing to compare the first message with
+
+		route.answer = "new: Tax return";
+		await ask("help me with my tax return", "taxes");
+		expect(sent).toContain("Started task 2 (Tax return). /back undoes.");
+
+		route.answer = "task 1";
+		await ask("any news on the Tokyo flights?");
+		expect(sent).toContain("Switched to task 1 (find flights to Tokyo). /back undoes.");
+
+		await say("/back");
+		expect(sent.at(-1)).toBe("Back to task 2. Send your message again to run it here.");
+		const asked = route.asked;
+		await ask("any news on the Tokyo flights?"); // the user's choice stands
+		await say("help me with my tax return", "taxes"); // a retry is not routed again
+		await ask("yes please"); // a short follow-up
+		expect(route.asked).toBe(asked);
+		await say("/tasks");
+		expect(sent.at(-1)).toContain("2. Tax return (current)");
+		await say("/back");
+		expect(sent.at(-1)).toBe("There is no automatic switch to undo.");
+	});
+
+	it("stays put when the router fails, and tells API callers which task answered", async () => {
+		const { route } = await open();
+		const { id } = await harness.createSession();
+		const first = await harness.sendMessage(id, "find flights to Tokyo");
+		expect(first).toMatchObject({ task: 1 });
+
+		route.answer = undefined;
+		expect(await harness.sendMessage(id, "help me with my tax return")).toMatchObject({ status: "done", task: 1 });
+
+		route.answer = "new: Lasagne";
+		const moved = await harness.sendMessage(id, "a vegetarian lasagne recipe please", { operationId: "lasagne" });
+		expect(moved).toMatchObject({ status: "done", task: 2, switchedFrom: 1 });
+		const operation = await harness.callRoute(`/sessions/${id}/operations/lasagne`);
+		expect(await operation.json()).toMatchObject({ status: "done", task: 2 });
+	});
+});
