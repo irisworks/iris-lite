@@ -4,7 +4,7 @@ import { Response } from "miniflare";
 import { afterEach, describe, expect, it } from "vitest";
 import { createHarness, type Harness } from "./harness";
 
-type Channel = { receiveTelegram(text: string, operationId: string): Promise<void> };
+type Channel = { receiveTelegram(text: string, operationId: string): Promise<void>; getHistory(): Promise<unknown[]> };
 
 describe("task router", () => {
 	let harness: Harness;
@@ -39,7 +39,7 @@ describe("task router", () => {
 			await say(text, operationId);
 			await expect.poll(answers, { timeout: 10_000 }).toBeGreaterThan(before);
 		};
-		return { sent, route, say, ask };
+		return { channel, sent, route, say, ask };
 	}
 
 	it("starts and switches tasks, announces it, and /back undoes it", async () => {
@@ -69,7 +69,7 @@ describe("task router", () => {
 	});
 
 	it("does not let /new overtake a message still being routed", async () => {
-		const { sent, route, say, ask } = await open();
+		const { channel, sent, route, say, ask } = await open();
 		await ask("find flights to Tokyo");
 		route.delay = 1000;
 		const message = say("which of those is the cheapest");
@@ -78,7 +78,7 @@ describe("task router", () => {
 		await message;
 		await say("/tasks");
 		expect(sent.at(-1)).toContain("2. Untitled (current)");
-		expect((await harness.readHistory("tg-42")).history).toEqual([]);
+		expect(await channel.getHistory()).toEqual([]); // the new task
 	});
 
 	it("forgets the switch once another message follows it", async () => {
@@ -90,6 +90,16 @@ describe("task router", () => {
 		await ask("which forms will I need for that");
 		await say("/back");
 		expect(sent.at(-1)).toBe("There is no automatic switch to undo.");
+	});
+
+	it("stops the misrouted run on /back, without reporting a failure", async () => {
+		const { sent, route, say, ask } = await open();
+		await ask("find flights to Tokyo");
+		route.answer = "new: Tax return";
+		await say("help me with my tax return");
+		await say("/back");
+		await new Promise((resolve) => setTimeout(resolve, 2000));
+		expect(sent.filter((s) => s.startsWith("I couldn't get an answer"))).toEqual([]);
 	});
 
 	it("stays put when the router fails, and tells API callers which task answered", async () => {
