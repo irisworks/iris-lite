@@ -6,7 +6,7 @@ import "@irisworks/iris-runtime/telegram-format"; // registers the telegram prom
 import { getPromptProfile } from "@irisworks/iris-runtime/transport-types";
 import { commandApprovalHook, type ApprovalBackend } from "../tools/approval";
 import { classifyBrowserCode } from "../tools/browser-classify";
-import { stopBrowserTool } from "../tools/browser-router";
+import { browserLiveViewTool, stopBrowserTool, type LiveViewDeps } from "../tools/browser-router";
 import { CONSTITUTION } from "./constitution";
 import { fitToCap, MEMORY_CAP_BYTES, type MemoryBackend, type MemoryScope } from "./memory";
 import type { ScheduleRow } from "../tools/schedules";
@@ -29,6 +29,8 @@ export interface IrisExtensionOptions {
 	browserTool?: ToolRegistration;
 	/** Closes the conversation's browser; adds the stop_browser tool. */
 	stopBrowser?: () => Promise<void>;
+	/** Lets the owner take over the cloud browser; adds the browser_live_view tool. */
+	liveView?: LiveViewDeps;
 	/** The run_code tool, when the Worker has a Worker Loader binding. */
 	runCodeTool?: ToolRegistration;
 	/** Reads a URL (Markdown, JSON, or text), clipped and capped. Absent: no web_fetch tool. */
@@ -111,6 +113,7 @@ export function irisExtension(options: IrisExtensionOptions) {
 			...(options.secrets && options.audio ? [transcribeAudioTool(options.secrets, options.audio)] : []),
 			...(options.browserTool ? [guardBrowserTool(options.browserTool, options.approval)] : []),
 			...(options.stopBrowser ? [stopBrowserTool(options.stopBrowser)] : []),
+			...(options.liveView ? [browserLiveViewTool(options.liveView)] : []),
 			...(options.runCodeTool ? [options.runCodeTool] : []),
 			...(options.webFetchTool ? [options.webFetchTool] : []),
 			...(options.webSearchTool ? [options.webSearchTool] : []),

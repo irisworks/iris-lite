@@ -1,16 +1,20 @@
 // Stands in for the Browser Run binding, so the `agents` browser library can drive a Browser Use cloud browser:
 // it answers the few Browser Run session calls the library makes with their Browser Use equivalents.
 
-const API = "https://api.browser-use.com/api/v4/browsers";
+const ROOT = "https://api.browser-use.com/api/v4";
+const API = `${ROOT}/browsers`;
 const PATH = /^\/v1\/devtools\/browser(?:\/([\w-]+))?(\/json\/(?:list|protocol))?$/;
 
 export const BROWSER_USE_KEY_SECRET = "browser-use-api-key";
 export const BROWSER_COUNTRY_SETTING = "browser_country";
 export const DEFAULT_BROWSER_COUNTRY = "in";
+export const BROWSER_PROFILE_SETTING = "browser_profile";
 
 export interface BrowserUseOptions {
 	/** Read on every call, so PUT /config/browser needs no redeploy. */
 	settings(): Promise<{ apiKey: string; country: string }>;
+	/** The saved profile to browse with, asked only when a session is created. */
+	profile?: { get(): Promise<string | undefined>; forget(): Promise<void> };
 	/** Records which sessions are running, so they can be stopped before the key is removed. */
 	track?(sessionId: string, running: boolean): Promise<void>;
 	/** Hard cap on a session: Browser Use bills until it is stopped. Its maximum is 240. */
@@ -38,7 +42,7 @@ export async function stopBrowserUseSession(apiKey: string, id: string, fetcher:
 	}
 }
 
-export function browserUseBinding({ settings, track, timeoutMinutes, fetcher = fetch }: BrowserUseOptions) {
+export function browserUseBinding({ settings, profile, track, timeoutMinutes, fetcher = fetch }: BrowserUseOptions) {
 	const api = async (path: string, method = "GET", body?: unknown) =>
 		fetcher(`${API}${path}`, {
 			method,
@@ -55,7 +59,15 @@ export function browserUseBinding({ settings, track, timeoutMinutes, fetcher = f
 
 			if (!id) {
 				if (request.method !== "POST") return new Response("unsupported browser call", { status: 400 });
-				const created = await api("", "POST", { proxyCountryCode: (await settings()).country, timeout: timeoutMinutes });
+				const { country } = await settings();
+				// The profile keeps cookies, so a login outlives the session. JSON drops it when there is none.
+				const profileId = await profile?.get();
+				const create = (saved?: string) => api("", "POST", { proxyCountryCode: country, timeout: timeoutMinutes, profileId: saved });
+				let created = await create(profileId);
+				if (profileId && [400, 404, 422].includes(created.status)) {
+					await profile?.forget(); // deleted on their side; a logged-out browser beats none
+					created = await create();
+				}
 				if (!created.ok) return created;
 				const sessionId = ((await created.json()) as { id: string }).id;
 				await track?.(sessionId, true);
@@ -90,4 +102,28 @@ export function browserUseBinding({ settings, track, timeoutMinutes, fetcher = f
 			return fetcher(socket.toString(), { headers: { Upgrade: "websocket" } });
 		},
 	};
+}
+
+/** The owner's saved profile (cookies and logins) on their Browser Use account. */
+export async function createBrowserProfile(apiKey: string, fetcher: typeof fetch = fetch): Promise<string> {
+	const response = await fetcher(`${ROOT}/profiles`, {
+		method: "POST",
+		headers: { "X-Browser-Use-API-Key": apiKey, "Content-Type": "application/json" },
+		body: JSON.stringify({ name: "iris-owner" }),
+	});
+	if (!response.ok) throw new Error(`Browser Use would not create a profile: ${response.status}`);
+	return ((await response.json()) as { id: string }).id;
+}
+
+/** A link that shows the session and lets whoever opens it control it, so it goes to the owner only. */
+export async function browserLiveUrl(apiKey: string, sessionId: string, fetcher: typeof fetch = fetch): Promise<string | undefined> {
+	const response = await fetcher(`${API}/${sessionId}`, { headers: { "X-Browser-Use-API-Key": apiKey } });
+	if (!response.ok) return undefined;
+	const { status, liveUrl } = (await response.json()) as { status?: string; liveUrl?: string | null };
+	return status === "active" ? (liveUrl ?? undefined) : undefined;
+}
+
+export async function deleteBrowserProfile(apiKey: string, profileId: string, fetcher: typeof fetch = fetch): Promise<boolean> {
+	const response = await fetcher(`${ROOT}/profiles/${profileId}`, { method: "DELETE", headers: { "X-Browser-Use-API-Key": apiKey } });
+	return response.ok || response.status === 404;
 }

@@ -13,7 +13,7 @@ import {
 	MODEL_REGION_SETTING,
 	MODEL_SETTING,
 } from "../models/live-models";
-import { BROWSER_COUNTRY_SETTING, BROWSER_USE_KEY_SECRET, DEFAULT_BROWSER_COUNTRY, stopBrowserUseSession } from "../tools/browser-use";
+import { BROWSER_COUNTRY_SETTING, BROWSER_PROFILE_SETTING, BROWSER_USE_KEY_SECRET, DEFAULT_BROWSER_COUNTRY, deleteBrowserProfile, stopBrowserUseSession } from "../tools/browser-use";
 
 export const CONFIG_MODEL_PATH = "/config/model";
 
@@ -135,10 +135,15 @@ export async function configBrowser(request: Request, env: Env, id: string): Pro
 	const workspace = env.IRIS_WORKSPACE.getByName("workspace");
 	if (request.method === "DELETE") {
 		await stopRunningSessions(env);
+		// Revoking access also removes the saved logins, while the key that can do it is still here.
+		const oldKey = await workspace.getSecret(BROWSER_USE_KEY_SECRET);
+		const profileId = (await workspace.getSetting(BROWSER_PROFILE_SETTING)) as string | undefined;
+		const profileDeleted = !profileId || (oldKey !== undefined && (await deleteBrowserProfile(oldKey, profileId).catch(() => false)));
 		await workspace.deleteSecret(BROWSER_USE_KEY_SECRET);
 		await workspace.deleteSetting(BROWSER_COUNTRY_SETTING);
+		await workspace.deleteSetting(BROWSER_PROFILE_SETTING);
 		await workspace.deleteSetting("browser_sites"); // also the way to undo a wrongly learned site
-		return Response.json({ configured: false });
+		return Response.json({ configured: false, profileDeleted });
 	}
 	if (request.method !== "PUT") return errorResponse(405, "method_not_allowed", "use PUT or DELETE", id);
 
@@ -155,8 +160,10 @@ export async function configBrowser(request: Request, env: Env, id: string): Pro
 	if (country !== undefined && (typeof country !== "string" || !/^[a-z]{2}$/.test(country))) {
 		return errorResponse(400, "bad_request", "country must be a two-letter lowercase code", id);
 	}
-	if (apiKey !== undefined) {
+	// The same key again (to change the country, say) keeps the saved logins.
+	if (apiKey !== undefined && apiKey.trim() !== (await workspace.getSecret(BROWSER_USE_KEY_SECRET))) {
 		await stopRunningSessions(env);
+		await workspace.deleteSetting(BROWSER_PROFILE_SETTING); // it belongs to the previous key's account
 		// proxyOnly: neither the model nor GET /secrets can read it back.
 		await workspace.setSecret(BROWSER_USE_KEY_SECRET, apiKey.trim(), { proxyOnly: true, agentReadable: false, source: "api" });
 	}

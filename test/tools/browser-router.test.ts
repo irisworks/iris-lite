@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ToolRegistration } from "@earendil-works/pi-durable";
-import { chooseBrowser, listed, routedBrowserTool, siteOf, stopBrowserTool, type CurrentBrowser, type SiteList } from "../../src/tools/browser-router";
+import { browserLiveViewTool, chooseBrowser, listed, routedBrowserTool, siteOf, stopBrowserTool, type CurrentBrowser, type SiteList } from "../../src/tools/browser-router";
 
 type Result = { output: { text: string }[] };
 const fake = (label: string) => ({ name: "browser", description: "d", execute: vi.fn(async () => ({ output: [{ type: "text", text: label }] })) }) as unknown as ToolRegistration;
@@ -119,5 +119,29 @@ describe("stopBrowserTool", () => {
 		const stop = vi.fn(async () => {});
 		await run(stopBrowserTool(stop));
 		expect(stop).toHaveBeenCalled();
+	});
+});
+
+describe("browserLiveViewTool", () => {
+	const view = async (canSend: boolean, url?: string) => {
+		const send = vi.fn(async (_text: string) => true);
+		const result = await run(browserLiveViewTool({ canSend: async () => canSend, liveUrl: async () => url, send }), {});
+		return { send, said: result.output[0].text };
+	};
+
+	it("sends the link to the owner and keeps it from the model", async () => {
+		const { send, said } = await view(true, "https://live.example/secret");
+		expect(send.mock.calls[0][0]).toContain("https://live.example/secret");
+		expect(said).not.toContain("live.example");
+	});
+
+	it("sends nothing outside the owner's private chat", async () => {
+		expect((await view(false, "https://live.example/secret")).send).not.toHaveBeenCalled();
+	});
+
+	it("says so when no cloud browser is open", async () => {
+		const { send, said } = await view(true);
+		expect(send).not.toHaveBeenCalled();
+		expect(said).toContain("no live link");
 	});
 });

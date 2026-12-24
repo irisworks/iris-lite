@@ -40,7 +40,7 @@ import { chatTarget, commandOf, deliverAnswer, EMPTY_ANSWER_REPLY, MODEL_ERROR_R
 import { availableSkills } from "../skills";
 import { runCodeBackend, runCodeTool } from "../tools/run-code";
 import { BROWSER_IDLE_MS, routedBrowserTool, type CurrentBrowser } from "../tools/browser-router";
-import { BROWSER_COUNTRY_SETTING, BROWSER_USE_KEY_SECRET, browserUseBinding, DEFAULT_BROWSER_COUNTRY } from "../tools/browser-use";
+import { BROWSER_COUNTRY_SETTING, BROWSER_USE_KEY_SECRET, browserUseBinding, browserLiveUrl, DEFAULT_BROWSER_COUNTRY } from "../tools/browser-use";
 import { runSandboxCommand, SANDBOX_IDLE_MS, stopSandbox } from "../tools/sandbox";
 import { SERVICES } from "../tools/service-fetch";
 
@@ -51,6 +51,7 @@ const RUN_WATCHDOG_UNTIL_KEY = "run_watchdog_until";
 const RUN_WATCHDOG_MS = 90_000;
 const BROWSER_IDLE_UNTIL_KEY = "browser_idle_until";
 const BROWSER_CURRENT_KEY = "browser_current";
+const BROWSER_SESSION_KEY = "browser_use_session";
 const BROWSER_MAX_MINUTES = 240; // Browser Use's own maximum: an active task is never cut off
 
 // { provider } when IRIS_WEB_SEARCH_PROVIDER names one web_search accepts, otherwise {}: an
@@ -136,7 +137,12 @@ export class IrisChannel extends DurableObject<Env> {
 			provider: browserRun(
 				browserUseBinding({
 					settings: () => this.#browserUseSettings(),
-					track: async (id, running) => this.env.IRIS_WORKSPACE.getByName("workspace").trackBrowserSession(id, running),
+					profile: { get: () => this.#browserProfile(), forget: async () => this.env.IRIS_WORKSPACE.getByName("workspace").forgetBrowserProfile() },
+					track: async (id, running) => {
+						if (running) this.ctx.storage.kv.put(BROWSER_SESSION_KEY, id);
+						else if (this.ctx.storage.kv.get<string>(BROWSER_SESSION_KEY) === id) this.ctx.storage.kv.delete(BROWSER_SESSION_KEY);
+						await this.env.IRIS_WORKSPACE.getByName("workspace").trackBrowserSession(id, running);
+					},
 					timeoutMinutes: BROWSER_MAX_MINUTES,
 				}),
 			),
@@ -151,6 +157,13 @@ export class IrisChannel extends DurableObject<Env> {
 		return { apiKey, country: country ?? DEFAULT_BROWSER_COUNTRY };
 	}
 
+	/** The owner's saved logins. Not for a group chat, where others would read what a signed-in page shows. */
+	async #browserProfile(): Promise<string | undefined> {
+		if ((chatTarget(this.ctx.id.name)?.chatId ?? 0) < 0) return undefined;
+		const { apiKey } = await this.#browserUseSettings();
+		return this.env.IRIS_WORKSPACE.getByName("workspace").browserProfile(apiKey);
+	}
+
 	async #armBrowserIdle(): Promise<void> {
 		this.ctx.storage.kv.put(BROWSER_IDLE_UNTIL_KEY, Date.now() + BROWSER_IDLE_MS);
 		await this.#scheduleEarliestAlarm();
@@ -160,6 +173,20 @@ export class IrisChannel extends DurableObject<Env> {
 		this.ctx.storage.kv.delete(BROWSER_IDLE_UNTIL_KEY);
 		this.ctx.storage.kv.delete(BROWSER_CURRENT_KEY); // the task is over
 		await Promise.all([this.#browser?.browser.close(), this.#stealth?.close()]);
+	}
+
+	async #liveUrl(): Promise<string | undefined> {
+		const sessionId = this.ctx.storage.kv.get<string>(BROWSER_SESSION_KEY);
+		const apiKey = await this.env.IRIS_WORKSPACE.getByName("workspace").getSecret(BROWSER_USE_KEY_SECRET);
+		if (!sessionId || !apiKey) return undefined;
+		const url = await browserLiveUrl(apiKey, sessionId);
+		if (url) {
+			// The owner gets the full idle period, and the task stays on this browser when they are done.
+			const current = this.ctx.storage.kv.get<CurrentBrowser>(BROWSER_CURRENT_KEY);
+			this.ctx.storage.kv.put(BROWSER_CURRENT_KEY, { ...current, browser: "browser-use", at: Date.now() });
+			await this.#armBrowserIdle();
+		}
+		return url;
 	}
 
 	#browserTool() {
@@ -421,6 +448,9 @@ export class IrisChannel extends DurableObject<Env> {
 		bash: this.env.IRIS_SANDBOX_ENABLED === "true" ? (command) => this.#runInSandbox(command) : undefined,
 		browserTool: this.#browserTool(),
 		stopBrowser: this.#browser ? () => this.#stopBrowsers() : undefined,
+		liveView: this.#browser
+			? { canSend: () => this.#canAskApproval(), liveUrl: () => this.#liveUrl(), send: async (text) => (await this.#replies()?.notice(text, { preview: false })) ?? false }
+			: undefined,
 		runCodeTool: this.env.LOADER ? runCodeTool(this.#workspace) : undefined,
 		webFetchTool: webFetchTool({ binding: this.env.AI }),
 		webSearchTool: webSearchTool({ binding: this.env.AI, ...webSearchProviderOption(this.env.IRIS_WEB_SEARCH_PROVIDER) }),
