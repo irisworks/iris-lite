@@ -315,7 +315,7 @@ export class IrisChannel extends DurableObject<Env> {
 	async #notifyIfFailed(operationId: string): Promise<void> {
 		try {
 			const result = await this.harness.session(this.#tasks.of(`op:${operationId}`)).wait(operationId, AbortSignal.timeout(DEFAULT_MESSAGE_TIMEOUT_MS));
-			if (result.status !== "unanswered") return;
+			if (result.status !== "unanswered" || result.reason === "aborted") return; // stopped on purpose
 			const detail = await this.#failureDetail(operationId, result);
 			console.error(`telegram operation ${operationId} failed (${result.reason}${detail ? `: ${redactKnownSecrets(detail)}` : ""})`);
 			await this.#loadSecrets();
