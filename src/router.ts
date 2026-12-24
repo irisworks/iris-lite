@@ -16,10 +16,14 @@ import {
 	requireSession,
 	RESET_PATH,
 	resetSession,
+	sessionTasks,
 	STOP_PATH,
 	stopSession,
 	STREAM_PATH,
 	streamSession,
+	switchTask,
+	TASK_SWITCH_PATH,
+	TASKS_PATH,
 } from "./http/conversation-routes";
 import type { Env } from "./env";
 import { errorResponse, requestId, withRequestId } from "./http/errors";
@@ -73,6 +77,10 @@ async function route(request: Request, env: Env, id: string): Promise<Response> 
 	if (reset) return resetSession(request, env, id, reset[1]);
 	const inject = INJECT_TURN_PATH.exec(pathname);
 	if (inject) return injectTurn(request, env, id, inject[1]);
+	const taskSwitch = TASK_SWITCH_PATH.exec(pathname);
+	if (taskSwitch) return switchTask(request, env, id, taskSwitch[1], Number(taskSwitch[2]));
+	const tasks = TASKS_PATH.exec(pathname);
+	if (tasks) return sessionTasks(request, env, id, tasks[1]);
 	const message = MESSAGE_PATH.exec(pathname);
 	if (message) return postMessage(request, env, id, message[1]);
 	if (pathname === SESSIONS_PATH) return sessionsCollection(request, env, id);

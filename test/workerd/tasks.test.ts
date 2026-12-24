@@ -1,5 +1,4 @@
-// Two tasks (two pi sessions) in one real conversation object. There is no command to start a task yet,
-// so the tests call newTask() over RPC.
+// Two tasks (two pi sessions) in one real conversation object.
 import { afterEach, describe, expect, it } from "vitest";
 import { createHarness, type Harness } from "./harness";
 
@@ -34,6 +33,35 @@ describe("tasks, in real Durable Objects", () => {
 		await channel.deliverEvent("echo: reminder", "schedule-old:1");
 		await harness.callRoute(`/sessions/${id}/operations/schedule-old:1`);
 		expect(await texts(id)).not.toContain("echo: reminder");
+	});
+
+	const get = async (path: string) => (await harness.callRoute(path)).json();
+	const post = (path: string, body?: unknown) => harness.callRoute(path, { method: "POST", ...(body ? { body: JSON.stringify(body) } : {}) });
+
+	it("lists, starts and switches tasks over the API, and resets only the active one", async () => {
+		harness = await createHarness();
+		const { id } = await open();
+		await harness.sendMessage(id, "about flights");
+
+		const created = await post(`/sessions/${id}/tasks`, { title: "  taxes\n 2026 " });
+		expect(created.status).toBe(201);
+		expect(await created.json()).toEqual({ n: 2, title: "taxes 2026", active: true });
+		await harness.sendMessage(id, "about taxes");
+
+		expect((await post(`/sessions/${id}/reset`)).status).toBe(200);
+		expect(await texts(id)).toEqual([]);
+		expect((await post(`/sessions/${id}/tasks/1/switch`)).status).toBe(200);
+		expect(await texts(id)).toContain("about flights");
+		expect(await get(`/sessions/${id}/tasks`)).toEqual({
+			tasks: [
+				{ n: 1, title: "", active: true },
+				{ n: 2, title: "taxes 2026", active: false },
+			],
+		});
+
+		expect((await post(`/sessions/${id}/tasks/9/switch`)).status).toBe(404);
+		expect((await post(`/sessions/${id}/tasks`, { title: 7 })).status).toBe(400);
+		expect((await post("/sessions/nope/tasks")).status).toBe(404);
 	});
 
 	it("applies the model setting to a new task, and stop reaches its run", async () => {
