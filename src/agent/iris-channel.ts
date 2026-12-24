@@ -2,7 +2,7 @@ import { Workspace } from "@cloudflare/computer";
 import { DurableObject } from "cloudflare:workers";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { redactKnownSecrets, registerSecretValue } from "@irisworks/iris-runtime/redact";
-import { withReplyContext } from "@irisworks/iris-runtime/telegram-format";
+import { TG_MAX_CHARS, withReplyContext } from "@irisworks/iris-runtime/telegram-format";
 import { Harness, type ConversationView, type ConversationWatch } from "@earendil-works/pi-durable";
 import { Browser, browserRun } from "agents/browser";
 import { browserTool } from "agents/browser/pi";
@@ -63,6 +63,9 @@ const BROWSER_MAX_MINUTES = 240; // Browser Use's own maximum: an active task is
 function webSearchProviderOption(value: string | undefined): { provider: "ceramic" | "exa" | "linkup" } | Record<string, never> {
 	return value !== undefined && WEB_SEARCH_PROVIDERS.has(value) ? { provider: value as "ceramic" | "exa" | "linkup" } : {};
 }
+
+/** A task title as shown: masked first, then cut. */
+const titleOf = (text: string) => redactKnownSecrets(text).replace(/\s+/g, " ").trim().slice(0, MAX_TASK_TITLE);
 
 /**
  * One IrisChannel per conversation. Wraps PiHarness so it can run an AI
@@ -140,14 +143,15 @@ export class IrisChannel extends DurableObject<Env> {
 	/** Starts a new task and makes it the active one. */
 	async newTask(title = ""): Promise<TaskInfo> {
 		const { id } = await this.harness.sessions.create();
-		this.#tasks.use(id, title.replace(/\s+/g, " ").trim().slice(0, MAX_TASK_TITLE));
-		return this.#tasks.list().find((task) => task.active)!;
+		// Stored whole: cutting it first could split a secret, which then would not be masked.
+		this.#tasks.use(id, title);
+		return (await this.listTasks()).find((task) => task.active)!;
 	}
 
 	/** This chat's tasks, in number order. */
 	async listTasks(): Promise<TaskInfo[]> {
 		await this.#loadSecrets();
-		return this.#tasks.list().map((task) => ({ ...task, title: redactKnownSecrets(task.title) }));
+		return this.#tasks.list().map((task) => ({ ...task, title: titleOf(task.title) }));
 	}
 
 	/** Makes task number `n` the active one; false when there is none. */
@@ -157,7 +161,10 @@ export class IrisChannel extends DurableObject<Env> {
 
 	async #tasksText(): Promise<string> {
 		const lines = (await this.listTasks()).map((task) => `${task.n}. ${task.title || "Untitled"}${task.active ? " (current)" : ""}`);
-		return `${lines.join("\n")}\n\n/switch <number> goes to a task, /new starts one.`;
+		const text = () => `${lines.join("\n")}\n\n/switch <number> goes to a task, /new starts one.`;
+		// One Telegram message: the oldest idle tasks drop off the list, and keep their numbers.
+		while (text().length > TG_MAX_CHARS) lines.splice(lines[0].endsWith("(current)") ? 1 : 0, 1);
+		return text();
 	}
 
 	/** Stops every task with work under way, and the active one. */
@@ -168,15 +175,10 @@ export class IrisChannel extends DurableObject<Env> {
 
 	/** Starts the task's context afresh, first stopping its run when `stop` is set. */
 	async #reset(task: string, { handoff, stop = false }: { handoff?: string; stop?: boolean } = {}): Promise<void> {
-		// An approval row does not name its task, but it belongs to a run: an idle task beside a running one does not own it.
-		const running = (await this.harness.pending()).map((operation) => operation.session);
-		if (!running.length || running.includes(task)) {
-			// Dropping one stops every run rather than strand it.
-			if (this.#approvals.hasPending()) await this.#abortAll();
-			this.#approvals.clear();
-		}
 		const session = this.harness.session(task);
-		if (stop) await session.abort();
+		// A run parked on an approval is stopped, not stranded. Other tasks keep theirs.
+		if (stop || this.#approvals.waiting().has(task)) await session.abort();
+		this.#approvals.clear(task);
 		await session.reset(handoff);
 	}
 
@@ -302,7 +304,8 @@ export class IrisChannel extends DurableObject<Env> {
 		if (command) {
 			// One marker per update, so a late retry is still a no-op after other commands have run.
 			const done = `tg_command:${operationId}`;
-			if (this.ctx.storage.kv.get(done)) return;
+			// The second read is the single marker from before tasks, for an update redelivered across the upgrade.
+			if (this.ctx.storage.kv.get(done) || this.ctx.storage.kv.get("tg_command") === operationId) return;
 			if (command === "browser") {
 				const outcome = this.#browser ? await sendBrowserSetupLink(this.#browserSetup()) : "This deployment has no browser, so there is nothing to set up.";
 				if (!outcome.startsWith("Sent")) await this.#replies()?.notice(outcome);
@@ -471,8 +474,10 @@ export class IrisChannel extends DurableObject<Env> {
 		if (watchdogUntil !== undefined && now >= watchdogUntil) {
 			this.ctx.storage.kv.delete(RUN_WATCHDOG_UNTIL_KEY);
 			// A run waiting on the owner is not hung (it may wait 24 h); the model request after the answer re-arms this.
-			if (!this.#approvals.hasPending() && (await this.harness.pending()).length > 0) {
-				await this.#abortAll();
+			const waiting = this.#approvals.waiting();
+			const hung = [...new Set((await this.harness.pending()).map((operation) => operation.session))].filter((id) => !waiting.has(id));
+			if (hung.length) {
+				await Promise.all(hung.map((id) => this.harness.session(id).abort()));
 				const sent = this.#replies()?.notice(EMPTY_ANSWER_REPLY);
 				if (sent) this.ctx.waitUntil(sent);
 			}
@@ -519,7 +524,9 @@ export class IrisChannel extends DurableObject<Env> {
 		onAnswer: async (entryId, messages, task) => {
 			try {
 				await this.#loadSecrets(); // the registry is empty after a wake
-				await deliverAnswer(this.#replies(task), entryId, messages, console.warn);
+				// An answer from a task the owner has left says so.
+				const label = task === this.#tasks.active() ? "" : `[task ${this.#tasks.numberOf(task)}]\n`;
+				await deliverAnswer(this.#replies(task), entryId, messages, console.warn, label);
 			} catch (error) {
 				console.error("could not send the reply", error); // never fail the run over a send
 			}
@@ -539,7 +546,13 @@ export class IrisChannel extends DurableObject<Env> {
 		fileTools: fileTools(this.#workspace),
 		bash: this.env.IRIS_SANDBOX_ENABLED === "true" ? (command) => this.#runInSandbox(command) : undefined,
 		browserTool: this.#browserTool(),
-		stopBrowser: this.#browser ? () => this.#stopBrowsers() : undefined,
+		stopBrowser: this.#browser
+			? async () => {
+					// shortcut: one browser per chat, so it stays open while another task has a run; give each task its own if they clash.
+					if (new Set((await this.harness.pending()).map((operation) => operation.session)).size > 1) return "Left open: another task is running.";
+					await this.#stopBrowsers();
+				}
+			: undefined,
 		browserSetup: this.#browser ? this.#browserSetup() : undefined,
 		liveView: this.#browser
 			? { canSend: () => this.#canAskApproval(), liveUrl: () => this.#liveUrl(), send: async (text) => (await this.#replies()?.notice(text, { preview: false })) ?? false }
