@@ -31,6 +31,17 @@ that answers with a 403 or 429 refusal is moved to Browser Use. It starts with
 returns, so this can miss one. `DELETE /config/browser` also clears the list.
 A task's browser is forgotten after 15 idle minutes.
 
+## Logins and handing over
+
+Browser Use sessions share one saved profile on your account, so a login is
+kept for next time. For an OTP, password or CAPTCHA the agent can send a live
+link to your private Telegram chat (`browser_live_view`); the model never sees
+the link. Group chats browse without the profile. `DELETE /config/browser` also
+deletes the profile (`profileDeleted: false` means delete it in their
+dashboard); changing to another key starts a new one and leaves the old. Two
+conversations browsing at once share the profile, and one may overwrite a login
+the other saved.
+
 ## Cost
 
 Browser Use charges for browser time and proxy data, until the session is stopped.
