@@ -13,6 +13,7 @@ import {
 	MODEL_REGION_SETTING,
 	MODEL_SETTING,
 } from "../models/live-models";
+import { BROWSER_COUNTRY_SETTING, BROWSER_USE_KEY_SECRET, DEFAULT_BROWSER_COUNTRY, stopBrowserUseSession } from "../tools/browser-use";
 
 export const CONFIG_MODEL_PATH = "/config/model";
 
@@ -108,5 +109,59 @@ export async function configModel(request: Request, env: Env, id: string): Promi
 		region: storedRegion,
 		source,
 		...(costInput !== undefined || costOutput !== undefined ? { costPerMillionInput: costInput, costPerMillionOutput: costOutput } : {}),
+	});
+}
+
+export const CONFIG_BROWSER_PATH = "/config/browser";
+
+/** Stops running sessions while their key is still stored: afterwards nothing could, and they bill for hours. */
+async function stopRunningSessions(env: Env): Promise<void> {
+	const workspace = env.IRIS_WORKSPACE.getByName("workspace");
+	const apiKey = await workspace.getSecret(BROWSER_USE_KEY_SECRET);
+	if (!apiKey) return;
+	for (const id of await workspace.browserSessions()) {
+		try {
+			const stopped = await stopBrowserUseSession(apiKey, id);
+			if (!stopped.ok && stopped.status !== 404) console.error(`could not stop browser session ${id}: ${stopped.status}`);
+		} catch (error) {
+			console.error(`could not stop browser session ${id}`, error);
+		}
+		await workspace.trackBrowserSession(id, false); // the old key is going either way
+	}
+}
+
+/** PUT turns Browser Use on (or changes its proxy country); DELETE goes back to Cloudflare's browser only. */
+export async function configBrowser(request: Request, env: Env, id: string): Promise<Response> {
+	const workspace = env.IRIS_WORKSPACE.getByName("workspace");
+	if (request.method === "DELETE") {
+		await stopRunningSessions(env);
+		await workspace.deleteSecret(BROWSER_USE_KEY_SECRET);
+		await workspace.deleteSetting(BROWSER_COUNTRY_SETTING);
+		return Response.json({ configured: false });
+	}
+	if (request.method !== "PUT") return errorResponse(405, "method_not_allowed", "use PUT or DELETE", id);
+
+	let body: { apiKey?: unknown; country?: unknown };
+	try {
+		body = (await readJsonBody(request)) as typeof body;
+	} catch {
+		return errorResponse(400, "bad_request", "invalid JSON body", id);
+	}
+	const { apiKey, country } = body ?? {};
+	if (apiKey !== undefined && (typeof apiKey !== "string" || apiKey.trim() === "")) {
+		return errorResponse(400, "bad_request", "apiKey must be a non-empty string", id);
+	}
+	if (country !== undefined && (typeof country !== "string" || !/^[a-z]{2}$/.test(country))) {
+		return errorResponse(400, "bad_request", "country must be a two-letter lowercase code", id);
+	}
+	if (apiKey !== undefined) {
+		await stopRunningSessions(env);
+		// proxyOnly: neither the model nor GET /secrets can read it back.
+		await workspace.setSecret(BROWSER_USE_KEY_SECRET, apiKey.trim(), { proxyOnly: true, agentReadable: false, source: "api" });
+	}
+	if (country !== undefined) await workspace.setSetting(BROWSER_COUNTRY_SETTING, country);
+	return Response.json({
+		configured: (await workspace.getSecret(BROWSER_USE_KEY_SECRET)) !== undefined,
+		country: (await workspace.getSetting(BROWSER_COUNTRY_SETTING)) ?? DEFAULT_BROWSER_COUNTRY,
 	});
 }

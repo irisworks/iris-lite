@@ -2,7 +2,7 @@ import { DEFAULT_MAX_UPLOAD_BYTES } from "@irisworks/iris-runtime/api-helpers";
 import { parseEvent } from "@irisworks/iris-runtime/event-format";
 import { authorize } from "./http/auth";
 import { readCapped } from "./http/body";
-import { CONFIG_MODEL_PATH, configModel } from "./http/config-routes";
+import { CONFIG_BROWSER_PATH, CONFIG_MODEL_PATH, configBrowser, configModel } from "./http/config-routes";
 import {
 	getHistory,
 	getOperation,
@@ -78,6 +78,7 @@ async function route(request: Request, env: Env, id: string): Promise<Response> 
 	const sessionId = SESSION_ID_PATH.exec(pathname);
 	if (sessionId) return sessionItem(request, env, id, sessionId[1]);
 	if (pathname === CONFIG_MODEL_PATH) return configModel(request, env, id);
+	if (pathname === CONFIG_BROWSER_PATH) return configBrowser(request, env, id);
 	if (pathname === SECRETS_PATH) return secretsCollection(request, env, id);
 	const secretName = SECRET_ITEM_PATH.exec(pathname);
 	if (secretName) return secretItem(request, env, id, decodeName(secretName[1]));
