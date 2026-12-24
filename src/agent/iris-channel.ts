@@ -9,7 +9,7 @@ import { browserTool } from "agents/browser/pi";
 import { webFetchTool } from "agents/webfetch/pi";
 import { webSearchTool } from "agents/websearch/pi";
 import { mcpBridge } from "../mcp/mcp-bridge";
-import { PiHarness } from "agents/harness/pi";
+import { PiHarness, type PiSubmitOptions } from "agents/harness/pi";
 import { Lifecycle } from "agents/lifecycle";
 import { CommandApproval, type ApprovalRequest } from "../tools/approval";
 import { ApprovalStore } from "../tools/approval-store";
@@ -23,6 +23,7 @@ const MIN_AGENT_INTERVAL_MS = 5 * 60_000;
 import type { IrisExtensionOptions } from "./iris-extension";
 import { applyWrite, memoryUserId, type MemoryScope } from "./memory";
 import { traceTurn } from "../observability/turn-trace";
+import { Tasks } from "./tasks";
 import { irisRegistry } from "./iris-registry";
 import {
 	liveModels,
@@ -36,7 +37,7 @@ import {
 } from "../models/live-models";
 import { DEFAULT_MESSAGE_TIMEOUT_MS, OPERATION_PEEK_TIMEOUT_MS, toHistory, type HistoryEntryWire, type OperationStatus } from "./messages";
 import { diffView, formatSse, redactEvent, SSE_PING } from "./stream";
-import { chatTarget, commandOf, deliverAnswer, EMPTY_ANSWER_REPLY, MODEL_ERROR_REPLY, runCommand, TelegramReplies } from "../transports/telegram/telegram-reply";
+import { chatTarget, commandOf, deliverAnswer, deliveredStore, EMPTY_ANSWER_REPLY, MODEL_ERROR_REPLY, runCommand, TelegramReplies } from "../transports/telegram/telegram-reply";
 import { availableSkills } from "../skills";
 import { runCodeBackend, runCodeTool } from "../tools/run-code";
 import { BROWSER_IDLE_MS, routedBrowserTool, sendBrowserSetupLink, type BrowserSetupDeps, type CurrentBrowser } from "../tools/browser-router";
@@ -64,7 +65,8 @@ function webSearchProviderOption(value: string | undefined): { provider: "cerami
 
 /**
  * One IrisChannel per conversation. Wraps PiHarness so it can run an AI
- * agent turn, with pi's own tables on this object's SQLite storage.
+ * agent turn, with pi's own tables on this object's SQLite storage. Each task
+ * (see tasks.ts) is one pi session here; memory, files and schedules are shared.
  *
  * The model is env-config by default (liveModels(this.env), resolved
  * synchronously - PiHarness needs defaults.model at construction). A
@@ -79,6 +81,8 @@ export class IrisChannel extends DurableObject<Env> {
 	}
 
 	readonly #models = liveModels(this.env);
+
+	readonly #tasks = new Tasks(this.ctx.storage.sql);
 
 	#appliedModel = "";
 
@@ -119,6 +123,31 @@ export class IrisChannel extends DurableObject<Env> {
 			await root.session.setModel({ provider: modelRef.provider, id: modelRef.modelId });
 		}
 		this.#appliedModel = applied;
+	}
+
+	/** The task an operation belongs to: the one it was first submitted to, so a retry after a switch cannot run twice. */
+	#taskFor(operationId: string, task = this.#tasks.active()): string {
+		return this.#tasks.link(`op:${operationId}`, task);
+	}
+
+	/** Submits to the operation's task. */
+	async #submit(input: string, options: PiSubmitOptions & { operationId: string }, task?: string) {
+		const id = this.#taskFor(options.operationId, task);
+		await this.#applyModelOverride();
+		return this.harness.session(id).submit(input, options);
+	}
+
+	/** Starts a new task and makes it the active one. */
+	async newTask(title?: string): Promise<string> {
+		const { id } = await this.harness.sessions.create();
+		this.#tasks.use(id, title);
+		return id;
+	}
+
+	/** Starts the task's context afresh. */
+	async #reset(task: string, handoff?: string): Promise<void> {
+		this.#approvals.clear();
+		await this.harness.session(task).reset(handoff);
 	}
 
 	// The conversation's files, in this object's own SQLite, so deleting the object deletes them.
@@ -226,8 +255,9 @@ export class IrisChannel extends DurableObject<Env> {
 	 * "keep" lets a user's stop leave the event queued instead of dropping it (nothing can send it again).
 	 */
 	async deliverEvent(text: string, operationId: string): Promise<void> {
-		await this.#applyModelOverride();
-		await this.harness.submit(text, { operationId, onAbort: "keep" });
+		// `<schedule id>:<due time>`: a reminder runs in the task that created it.
+		const task = this.#tasks.of(`schedule:${operationId.slice(0, operationId.lastIndexOf(":"))}`);
+		await this.#submit(text, { operationId, onAbort: "keep" }, task);
 	}
 
 	/**
@@ -247,18 +277,18 @@ export class IrisChannel extends DurableObject<Env> {
 				this.ctx.storage.kv.put("tg_command", operationId);
 				return;
 			}
-			const session = this.harness.session();
+			const task = this.#tasks.active();
+			const session = this.harness.session(task);
 			const replies = this.#replies();
 			await runCommand(
 				command,
 				{
 					reset: async () => {
 						await session.abort();
-						this.#approvals.clear();
-						await session.reset();
+						await this.#reset(task);
 					},
 					stop: () => (this.#approvals.clear(), session.abort()),
-					compact: async () => (await this.harness.conversation("1")).compact(undefined, BACKGROUND_CONTEXT),
+					compact: async () => (await this.harness.conversation(task)).compact(undefined, BACKGROUND_CONTEXT),
 				},
 				replies && ((text) => replies.notice(text)),
 			);
@@ -266,8 +296,7 @@ export class IrisChannel extends DurableObject<Env> {
 			return;
 		}
 		// A message during a run joins it after the current tool round; otherwise it starts one.
-		await this.#applyModelOverride();
-		await this.harness.submit(text, { operationId, whenBusy: "steer" });
+		await this.#submit(text, { operationId, whenBusy: "steer" });
 		// onAnswer (replyHook) only fires for a run that answers - a run that fails outright (model_error, no_model,
 		// ...) never reaches it, so without this the chat just stays silent (IRIS-329). Backgrounded: the webhook
 		// response must not wait on the model.
@@ -277,9 +306,9 @@ export class IrisChannel extends DurableObject<Env> {
 	/** Tells the chat, generically, when `operationId`'s turn ended without an answer; logs the real reason. */
 	async #notifyIfFailed(operationId: string): Promise<void> {
 		try {
-			const result = await this.harness.wait(operationId, { signal: AbortSignal.timeout(DEFAULT_MESSAGE_TIMEOUT_MS) });
+			const result = await this.harness.session(this.#tasks.of(`op:${operationId}`)).wait(operationId, AbortSignal.timeout(DEFAULT_MESSAGE_TIMEOUT_MS));
 			if (result.status !== "unanswered") return;
-			const detail = await this.#failureDetail(result);
+			const detail = await this.#failureDetail(operationId, result);
 			console.error(`telegram operation ${operationId} failed (${result.reason}${detail ? `: ${redactKnownSecrets(detail)}` : ""})`);
 			await this.#loadSecrets();
 			const sent = this.#replies()?.notice(MODEL_ERROR_REPLY);
@@ -290,13 +319,12 @@ export class IrisChannel extends DurableObject<Env> {
 	}
 
 	// The Telegram sender for this conversation; undefined for any other transport, or before the bot token is set.
-	#replies(): TelegramReplies | undefined {
+	#replies(task = "1"): TelegramReplies | undefined {
 		const target = chatTarget(this.ctx.id.name);
 		const token = this.env.TELEGRAM_BOT_TOKEN;
 		if (!target || !token || this.ctx.storage.kv.get<string>("transport") !== "telegram") return undefined;
 		registerSecretValue(token); // so a reply that echoes the token is masked
-		const kv = this.ctx.storage.kv;
-		return new TelegramReplies({ token }, target, { get: () => kv.get<number>("tg_delivered"), set: (id) => kv.put("tg_delivered", id) });
+		return new TelegramReplies({ token }, target, deliveredStore(this.ctx.storage.kv, task));
 	}
 
 	#typingAt = 0;
@@ -431,7 +459,11 @@ export class IrisChannel extends DurableObject<Env> {
 	#schedulesFor(channelId: string): NonNullable<IrisExtensionOptions["schedules"]> {
 		const workspace = () => this.env.IRIS_WORKSPACE.getByName("workspace");
 		return {
-			create: (event) => workspace().createSchedule({ ...event, channelId }, { minIntervalMs: MIN_AGENT_INTERVAL_MS }),
+			create: async (event, task) => {
+				const result = await workspace().createSchedule({ ...event, channelId }, { minIntervalMs: MIN_AGENT_INTERVAL_MS });
+				if ("id" in result) this.#tasks.link(`schedule:${result.id}`, task);
+				return result;
+			},
 			list: () => workspace().listSchedules(channelId),
 			cancel: (id) => workspace().cancelSchedule(id, channelId),
 		};
@@ -444,10 +476,10 @@ export class IrisChannel extends DurableObject<Env> {
 	})();
 
 	readonly #iris: IrisExtensionOptions = {
-		onAnswer: async (entryId, messages) => {
+		onAnswer: async (entryId, messages, task) => {
 			try {
 				await this.#loadSecrets(); // the registry is empty after a wake
-				await deliverAnswer(this.#replies(), entryId, messages, console.warn);
+				await deliverAnswer(this.#replies(task), entryId, messages, console.warn);
 			} catch (error) {
 				console.error("could not send the reply", error); // never fail the run over a send
 			}
@@ -634,16 +666,15 @@ export class IrisChannel extends DurableObject<Env> {
 
 	/** Durably submits a prompt; `operationId` (the caller's X-Iris-Request-Id) makes a retry a no-op. */
 	async submitMessage(text: string, operationId: string): Promise<{ accepted: boolean }> {
-		await this.#applyModelOverride();
-		const receipt = await this.harness.submit(text, { operationId });
+		const receipt = await this.#submit(text, { operationId });
 		return { accepted: receipt.accepted };
 	}
 
 	/** Waits up to `timeoutMs` for the operation to settle. The caller (router.ts) turns a thrown abort into a 504 - the run itself keeps going, readable later through getOperation. */
 	async waitForMessage(operationId: string, timeoutMs: number): Promise<{ status: "done" | "unanswered"; text?: string; reason?: string; detail?: string }> {
-		const result = await this.harness.wait(operationId, { signal: AbortSignal.timeout(timeoutMs) });
+		const result = await this.harness.session(this.#tasks.of(`op:${operationId}`)).wait(operationId, AbortSignal.timeout(timeoutMs));
 		await this.#loadSecrets();
-		return { status: result.status, text: answeredText(result), reason: mask(result.reason), detail: mask(await this.#failureDetail(result)) };
+		return { status: result.status, text: answeredText(result), reason: mask(result.reason), detail: mask(await this.#failureDetail(operationId, result)) };
 	}
 
 	/** A non-blocking peek at one operation, for GET /sessions/:id/operations/:opId. */
@@ -651,11 +682,11 @@ export class IrisChannel extends DurableObject<Env> {
 		const pending = await this.harness.pending();
 		if (pending.some((p) => p.operationId === operationId)) return { status: "pending" };
 		try {
-			const result = await this.harness.wait(operationId, { signal: AbortSignal.timeout(OPERATION_PEEK_TIMEOUT_MS) });
+			const result = await this.harness.session(this.#tasks.of(`op:${operationId}`)).wait(operationId, AbortSignal.timeout(OPERATION_PEEK_TIMEOUT_MS));
 			await this.#loadSecrets();
 			return result.status === "done"
 				? { status: "done", text: answeredText(result) }
-				: { status: "error", reason: mask(result.reason), detail: mask(await this.#failureDetail(result)) };
+				: { status: "error", reason: mask(result.reason), detail: mask(await this.#failureDetail(operationId, result)) };
 		} catch {
 			// Neither queued/running nor settled within the peek window - an unknown or stale id. Pending is the honest "don't know yet" answer.
 			return { status: "pending" };
@@ -666,12 +697,12 @@ export class IrisChannel extends DurableObject<Env> {
 	 * The real reason a run failed (IRIS-329): `PiHarness.wait()` only reports pi-durable's generic `reason`
 	 * category (`model_error`, `no_model`, ...), not the model's own error text - pi-durable tracks that
 	 * separately as `pi.live.runFailure.detail`, which this reads straight from the live view instead. A
-	 * conversation runs one turn at a time, so by the time an `unanswered` wait resolves, no later run has had
+	 * session runs one turn at a time, so by the time an `unanswered` wait resolves, no later run has had
 	 * the chance to overwrite it; the `reason` match is a cheap extra guard against that race, not relied on alone.
 	 */
-	async #failureDetail(result: { status: string; reason?: string }): Promise<string | undefined> {
+	async #failureDetail(operationId: string, result: { status: string; reason?: string }): Promise<string | undefined> {
 		if (result.status !== "unanswered") return undefined;
-		const watch = await this.harness.session().watch();
+		const watch = await this.harness.session(this.#tasks.of(`op:${operationId}`)).watch();
 		try {
 			const runFailure = (watch.value.docs["pi.live"] as { runFailure?: { reason?: string; detail?: unknown } } | undefined)?.runFailure;
 			const detail = runFailure?.reason === result.reason ? runFailure?.detail : undefined;
@@ -681,21 +712,20 @@ export class IrisChannel extends DurableObject<Env> {
 		}
 	}
 
-	/** Pi abort(): stops the session's in-flight run, cleanly. */
+	/** Pi abort(): stops the active task's in-flight run, cleanly. */
 	stopConversation(): Promise<boolean> {
 		this.#approvals.clear();
-		return this.harness.session().abort();
+		return this.harness.session(this.#tasks.active()).abort();
 	}
 
-	/** Pi reset(): starts a fresh context. Old entries stay stored behind the reset marker; messages() (getHistory) only sees what comes after it. */
+	/** Pi reset(): starts the active task's context afresh. Old entries stay stored behind the reset marker; messages() (getHistory) only sees what comes after it. */
 	resetConversation(handoff?: string): Promise<void> {
-		this.#approvals.clear();
-		return this.harness.session().reset(handoff);
+		return this.#reset(this.#tasks.active(), handoff);
 	}
 
-	/** The active transcript since the newest reset, in core's log.jsonl shape - see messages.ts's toHistory() for why this isn't the raw EntryRecord[]. */
+	/** The active task's transcript since the newest reset, in core's log.jsonl shape - see messages.ts's toHistory() for why this isn't the raw EntryRecord[]. */
 	async getHistory(): Promise<HistoryEntryWire[]> {
-		const history = toHistory(await this.harness.session().messages());
+		const history = toHistory(await this.harness.session(this.#tasks.active()).messages());
 		await this.#loadSecrets();
 		return history.map((h) => ({ ...h, text: redactKnownSecrets(h.text) }));
 	}
@@ -708,18 +738,17 @@ export class IrisChannel extends DurableObject<Env> {
 	 * `[team]: ...` convention, but unlike core, the model does see it.
 	 */
 	async injectTurn(text: string, operationId: string): Promise<{ accepted: boolean }> {
-		await this.#applyModelOverride();
-		const receipt = await this.harness.submit(text, { operationId, entry: { kind: "iris.inject-turn", data: { text } } });
+		const receipt = await this.#submit(text, { operationId, entry: { kind: "iris.inject-turn", data: { text } } });
 		return { accepted: receipt.accepted };
 	}
 
 	/**
-	 * SSE stream of this conversation's live view (thinking/status/tool/final/
+	 * SSE stream of the active task's live view (thinking/status/tool/final/
 	 * file events, :ping keep-alive). No replay: a reconnect starts from the
 	 * current view, same as core's own stream route.
 	 */
 	streamEvents(): ReadableStream<Uint8Array> {
-		const session = this.harness.session();
+		const session = this.harness.session(this.#tasks.active());
 		const encoder = new TextEncoder();
 		let ping: ReturnType<typeof setInterval> | undefined;
 		let watch: ConversationWatch | undefined;

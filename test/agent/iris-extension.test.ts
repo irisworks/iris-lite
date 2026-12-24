@@ -576,6 +576,14 @@ describe("iris extension", () => {
 				},
 			};
 		}
+		it("tells the backend which session asked, so the reminder can run there", async () => {
+			const create = vi.fn(async () => ({ id: "schedule-1" }));
+			const t = await open({ transport: "api" }, { schedules: { ...backend().schedules, create }, script: [call("schedule", { action: "create", text: "later", at: "2030-01-01T00:00:00Z" }), fauxAssistantMessage("ok")] });
+			await t.turn("remind me");
+			await t.close();
+			expect(create).toHaveBeenCalledWith(expect.objectContaining({ text: "later" }), "1");
+		});
+
 		const run = async (calls: object[], b = backend()) => {
 			const t = await open({ transport: "api" }, { schedules: b.schedules, script: [...calls.map((args) => call("schedule", args)), fauxAssistantMessage("ok")] });
 			await t.turn("schedule things");

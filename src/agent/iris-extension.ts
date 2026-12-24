@@ -45,7 +45,8 @@ export interface IrisExtensionOptions {
 	approval?: ApprovalBackend;
 	/** This conversation's scheduled events. Absent when the conversation has no name to deliver to. */
 	schedules?: {
-		create(event: IrisEvent): Promise<{ id: string } | { error: string }>;
+		/** `task` is the session that asked, where the event will run. */
+		create(event: IrisEvent, task: string): Promise<{ id: string } | { error: string }>;
 		list(): Promise<ScheduleRow[]>;
 		cancel(id: string): Promise<boolean>;
 	};
@@ -60,7 +61,7 @@ export interface IrisExtensionOptions {
 	/** True when this conversation is running on the no-key-needed Workers AI path - the limited option. */
 	limitedModel?: boolean;
 	/** Called with a run's final answer (the entry id and its messages) once it is committed; it must not throw. Pi asks again after a crash. */
-	onAnswer?: (entryId: number, messages: readonly unknown[]) => void | Promise<void>;
+	onAnswer?: (entryId: number, messages: readonly unknown[], task: string) => void | Promise<void>;
 	/** Called before each model request (the start of a run and after each tool round); for the typing indicator. Must not throw. */
 	onRequest?: () => void;
 	/** Name and one-line description of the skills available on this deploy, for the `skills` section. */
@@ -248,7 +249,7 @@ function replyHook(options: Pick<IrisExtensionOptions, "onAnswer" | "onRequest">
 		afterRun: async (run, api, context) => {
 			if (!options.onAnswer) return undefined;
 			const page = await api.entries({ minEntryId: run.answer, maxEntryId: run.answer, order: "ascending" }, 1, undefined, context);
-			await options.onAnswer(run.answer, page.items.flatMap((entry) => entry.model ?? []));
+			await options.onAnswer(run.answer, page.items.flatMap((entry) => entry.model ?? []), String(api.conversationId));
 			return undefined;
 		},
 	});
@@ -273,7 +274,7 @@ function scheduleTool(schedules: NonNullable<IrisExtensionOptions["schedules"]>)
 			timezone: opt(str()),
 			id: opt(str()),
 		}),
-		execute: async ({ action, text, at, cron, timezone, id }) => {
+		execute: async ({ action, text, at, cron, timezone, id }, api) => {
 			const now = `Now: ${iso(Date.now())}`;
 			if (action === "list") {
 				const rows = await schedules.list();
@@ -289,6 +290,7 @@ function scheduleTool(schedules: NonNullable<IrisExtensionOptions["schedules"]>)
 			if (at && cron) throw new Error("Give either at or cron, not both.");
 			const result = await schedules.create(
 				at ? { type: "one-shot", channelId: "", text, at } : { type: "periodic", channelId: "", text, schedule: cron!, timezone: timezone || "UTC" },
+				String(api.conversationId),
 			);
 			if ("error" in result) throw new Error(result.error);
 			return { output: [{ type: "text", text: `Scheduled ${result.id}. ${now}` }] };
