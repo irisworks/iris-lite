@@ -1,4 +1,5 @@
 // Two tasks (two pi sessions) in one real conversation object.
+import { Response } from "miniflare";
 import { afterEach, describe, expect, it } from "vitest";
 import { createHarness, type Harness } from "./harness";
 
@@ -84,5 +85,30 @@ describe("tasks, in real Durable Objects", () => {
 		await expect
 			.poll(async () => ((await (await harness.callRoute(`/sessions/${id}/operations/op-hang`)).json()) as { status: string }).status)
 			.toBe("error");
+	});
+
+	it("does not report a stopped run as a model failure", async () => {
+		const sent: string[] = [];
+		let asked = 0;
+		harness = await createHarness({
+			bindings: { TELEGRAM_BOT_TOKEN: "bot-token" },
+			outboundService: async (request) => {
+				if (!request.url.startsWith("https://api.telegram.org/")) return asked++, new Promise<never>(() => {});
+				const { text } = JSON.parse(await request.text()) as { text?: string };
+				if (text) sent.push(text);
+				return new Response(JSON.stringify({ ok: true, result: { message_id: 1 } }));
+			},
+		});
+		await harness.callRoute("/config/model", {
+			method: "PUT",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ provider: "custom", baseUrl: "https://model.example.com/v1", model: "slow", apiKey: "test-key" }),
+		});
+		const channel = (await harness.stub("IRIS_CHANNEL", "tg-42")) as unknown as { receiveTelegram(text: string, operationId: string): Promise<void> };
+		await channel.receiveTelegram("hello there my friend", "u1");
+		await expect.poll(() => asked, { timeout: 10_000 }).toBeGreaterThan(0);
+		await channel.receiveTelegram("/stop", "u2");
+		await new Promise((resolve) => setTimeout(resolve, 2000));
+		expect(sent).toEqual(["Stopped."]);
 	});
 });
