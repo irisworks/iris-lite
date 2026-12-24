@@ -48,7 +48,7 @@ sessions API, real models, encrypted secrets, memory and file tools, Langfuse
 tracing, a Telegram bot you can claim (with replies and files), secrets with
 `service_fetch` and the dedicated `github`/`send_email`/`search_web`/`transcribe_audio`
 tools, and schedules. The package is published-ready
-(`@irisworks/iris-lite`, built `dist`, a manual-only publish workflow) and the
+(`@irisworks/iris-lite`, built `dist`, a tag-triggered publish workflow with a dry-run mode, see [RELEASING.md](../RELEASING.md)) and the
 template deploys from a packed tarball in CI; a real npm publish still needs
 an npmjs.com account step (a second owner and 2FA on the `@irisworks` scope)
 that hasn't happened yet. The Deploy button's no-terminal claim page is built
