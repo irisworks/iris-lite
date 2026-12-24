@@ -17,7 +17,10 @@ compaction; memory, files, secrets and schedules are shared by all of them. One
 task is active: messages, commands, `history`, `stream`, `reset` and
 `inject-turn` use it, while `stop` and `abort` stop every task's run. A reminder
 runs in the task whose agent scheduled it; one from `POST /event` runs in the
-first task, and so does a chat's history from before tasks. There is no way to
+first task, and so does a chat's history from before tasks. A command
+approval belongs to the task that asked: the stuck-run timer still watches the
+others, and `reset` leaves it alone. `stop_browser` leaves the chat's shared
+browser open while another task has a run. There is no way to
 start or switch tasks yet, so every conversation has one task for now.
 
 Every conversation has a row in a shared registry, so the Worker can list,

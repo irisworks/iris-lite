@@ -14,6 +14,8 @@ export const CommandApproval = defineSignal({
 export interface ApprovalRequest {
 	taskId: TaskId;
 	key: string;
+	/** The pi session whose run is waiting: one chat holds several tasks. */
+	session?: string;
 	/** What is being approved: a shell command, or (clipped) the code a browser step is about to run. */
 	command: string;
 	reason: string;
@@ -108,6 +110,7 @@ export function commandApprovalHook(backend: ApprovalBackend) {
 					await backend.request({
 						taskId: api.taskId,
 						key,
+						session: String(api.conversationId),
 						command: subject.shown,
 						reason: decision.reason ?? "confirmation required",
 						expiresAt: until,

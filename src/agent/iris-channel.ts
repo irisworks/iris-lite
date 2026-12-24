@@ -151,10 +151,11 @@ export class IrisChannel extends DurableObject<Env> {
 
 	/** Starts the task's context afresh. */
 	async #reset(task: string, handoff?: string): Promise<void> {
-		// An approval row does not name its task, so a reset that drops one stops every run rather than strand it.
-		if (this.#approvals.hasPending()) await this.#abortAll();
-		this.#approvals.clear();
-		await this.harness.session(task).reset(handoff);
+		const session = this.harness.session(task);
+		// A run parked on an approval is stopped, not stranded. Other tasks keep theirs.
+		if (this.#approvals.waiting().has(task)) await session.abort();
+		this.#approvals.clear(task);
+		await session.reset(handoff);
 	}
 
 	// The conversation's files, in this object's own SQLite, so deleting the object deletes them.
@@ -439,8 +440,10 @@ export class IrisChannel extends DurableObject<Env> {
 		if (watchdogUntil !== undefined && now >= watchdogUntil) {
 			this.ctx.storage.kv.delete(RUN_WATCHDOG_UNTIL_KEY);
 			// A run waiting on the owner is not hung (it may wait 24 h); the model request after the answer re-arms this.
-			if (!this.#approvals.hasPending() && (await this.harness.pending()).length > 0) {
-				await this.#abortAll();
+			const waiting = this.#approvals.waiting();
+			const hung = [...new Set((await this.harness.pending()).map((operation) => operation.session))].filter((id) => !waiting.has(id));
+			if (hung.length) {
+				await Promise.all(hung.map((id) => this.harness.session(id).abort()));
 				const sent = this.#replies()?.notice(EMPTY_ANSWER_REPLY);
 				if (sent) this.ctx.waitUntil(sent);
 			}
