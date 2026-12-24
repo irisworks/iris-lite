@@ -64,11 +64,13 @@ The [Deploy to Cloudflare button](docs/iris-lite-deploy-button.md) copies
 **Telegram.** Message your bot. It answers only its owner, in private chats,
 groups and topics, and each chat or topic is its own conversation. Send
 documents, photos, voice notes or video (up to 20 MB). Commands: `/reset`,
-`/stop`, `/compact`. More in [Telegram](docs/iris-lite-telegram.md).
+`/stop`, `/compact`, `/browser` (a stronger browser for sites that block it,
+[setup](docs/iris-lite-browser-use.md)). More in [Telegram](docs/iris-lite-telegram.md).
 
 **HTTP.** Every route needs `Authorization: Bearer $IRIS_API_TOKEN`, except
-`GET /health`, the `GET /setup` page and the Telegram webhook, which checks its
-own secret.
+`GET /health`, the `GET /setup` page, `/browser/setup` (changes need the
+one-time token from `/browser`) and the Telegram webhook, which checks its own
+secret.
 
 ```bash
 URL=https://<your-worker>.<your-subdomain>.workers.dev

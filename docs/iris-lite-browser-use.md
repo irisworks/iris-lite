@@ -9,6 +9,10 @@ Some sites refuse Cloudflare's browser, which identifies itself as a bot. With a
 [Browser Use](https://browser-use.com) API key, the `browser` tool can also run on
 their cloud browser with a residential proxy. It is optional and off by default.
 
+In Telegram, send `/browser` (Iris also offers this when a site blocks it). It
+sends a link, good once for 10 minutes, to a page with the sign-up steps and a
+box for the key. Without Telegram, use the API:
+
 ```bash
 curl -X PUT "$URL/config/browser" -H "$AUTH" -d '{"apiKey":"bu_...","country":"in"}'
 curl -X DELETE "$URL/config/browser" -H "$AUTH"   # back to Cloudflare's browser
