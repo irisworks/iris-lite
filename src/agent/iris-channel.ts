@@ -524,7 +524,9 @@ export class IrisChannel extends DurableObject<Env> {
 		onAnswer: async (entryId, messages, task) => {
 			try {
 				await this.#loadSecrets(); // the registry is empty after a wake
-				await deliverAnswer(this.#replies(task), entryId, messages, console.warn);
+				// An answer from a task the owner has left says so.
+				const label = task === this.#tasks.active() ? "" : `[task ${this.#tasks.numberOf(task)}]\n`;
+				await deliverAnswer(this.#replies(task), entryId, messages, console.warn, label);
 			} catch (error) {
 				console.error("could not send the reply", error); // never fail the run over a send
 			}

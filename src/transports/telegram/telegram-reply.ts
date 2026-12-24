@@ -82,10 +82,10 @@ export function replyFor(messages: readonly unknown[] | undefined): { text: stri
 }
 
 /** The reply hook's whole job: log why an answer was empty or cut short, then send what `replyFor` chose. */
-export async function deliverAnswer(replies: TelegramReplies | undefined, entryId: number, messages: readonly unknown[], warn: (line: string) => void): Promise<void> {
+export async function deliverAnswer(replies: TelegramReplies | undefined, entryId: number, messages: readonly unknown[], warn: (line: string) => void, label = ""): Promise<void> {
 	const { text, logReason } = replyFor(messages);
 	if (logReason) warn(`telegram answer ${entryId} had no text or was cut short (${logReason})`);
-	await replies?.deliver(entryId, text);
+	await replies?.deliver(entryId, text && label + text);
 }
 
 export interface TelegramApiOptions {
