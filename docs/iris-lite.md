@@ -49,11 +49,9 @@ The Worker and its conversation and workspace objects work end to end: the
 sessions API, real models, encrypted secrets, memory and file tools, Langfuse
 tracing, a Telegram bot you can claim (with replies and files), secrets with
 `service_fetch` and the dedicated `github`/`send_email`/`search_web`/`transcribe_audio`
-tools, and schedules. The package is published-ready
-(`@irisworks/iris-lite`, built `dist`, a tag-triggered publish workflow with a dry-run mode, see [RELEASING.md](../RELEASING.md)) and the
-template deploys from a packed tarball in CI; a real npm publish still needs
-an npmjs.com account step (a second owner and 2FA on the `@irisworks` scope)
-that hasn't happened yet. The Deploy button's no-terminal claim page is built
+tools, and schedules. The package is on npm as `@irisworks/iris-lite`, published
+by a tag-triggered workflow with a dry-run mode (see [RELEASING.md](../RELEASING.md)),
+and the template deploys from a packed tarball in CI. The Deploy button's no-terminal claim page is built
 and working - see [Installing](iris-lite-install) and
 [the Deploy button](iris-lite-deploy-button). See
 [Costs](iris-lite-costs#not-yet-supported) for what's intentionally out of

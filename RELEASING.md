@@ -20,8 +20,6 @@ the workflow skips the guards.
    tag the right commit.
 4. Check: `npm view @irisworks/iris-lite version`, then install it in a clean copy of `template/` and run
    `wrangler deploy --dry-run`.
-5. After the first publish, delete the "Heads up" note under the Deploy to Cloudflare button in the README's
-   "Without a terminal" section, then click the button once to confirm a clean deploy.
 
 The workflow refuses to publish unless the tag is `lite-vX.Y.Z`, `X.Y.Z` equals the `package.json` version, the
 tag's commit is on `main`, CI's `test` and `template` jobs are green on that commit, the build and tests pass,
