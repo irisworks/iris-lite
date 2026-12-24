@@ -88,8 +88,15 @@ export function routedBrowserTool({ cloudflare, stealth, stealthConfigured, touc
 			const { code, task, site } = args as { code: string; task?: string; site?: string };
 			const run = (tool: ToolRegistration) => tool.execute({ code }, api, context);
 			if (!(await stealthConfigured())) {
-				const host = siteOf(site, code) ?? (await current.get())?.host;
+				const last = await current.get();
+				const active = last && Date.now() - last.at < BROWSER_IDLE_MS ? last : undefined;
+				const host = siteOf(site, code) ?? active?.host;
 				if (host) await current.set({ browser: "cloudflare", host, at: Date.now() });
+				// A listed site: ask before trying. Asked once per task, so an owner who declines can still use the basic browser.
+				if (host && host !== active?.host && listed({ ...SEED_SITES, ...(await sites.read()) }, host) === "browser-use") {
+					const ask = `Not run: ${host} usually blocks this browser. Call browser_setup to send the owner the steps for a stronger one, tell them that, and wait. If they would rather not, run this again.`;
+					return { output: [{ type: "text" as const, text: ask }] };
+				}
 				const result = await run(cloudflare);
 				if ("kind" in result && result.kind !== undefined) return result;
 				const output = (result as { output?: OutputPart[] }).output ?? [];

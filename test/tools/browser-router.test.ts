@@ -48,7 +48,7 @@ describe("site list", () => {
 describe("routedBrowserTool", () => {
 	it("stays on Cloudflare without a Browser Use key", async () => {
 		const { tool, touchStealth, learned } = setup({ configured: false });
-		expect(await ran(run(tool, { code: "x", task: "complex", site: "swiggy.com" }))).toBe("cloudflare");
+		expect(await ran(run(tool, { code: "x", task: "complex", site: "example.com" }))).toBe("cloudflare");
 		expect(touchStealth).not.toHaveBeenCalled();
 		expect(learned).toEqual({});
 		expect(tool.name).toBe("browser");
@@ -165,5 +165,12 @@ describe("browser setup", () => {
 		const { tool } = setup({ configured: false, cloudflare: fake("HTTP ERROR 403") });
 		const result = await run(tool, { code: "x", site: "shop.example" });
 		expect(result.output.at(-1)?.text).toContain("browser_setup");
+	});
+
+	it("asks first on a listed site, and runs if asked again", async () => {
+		const { tool } = setup({ configured: false, cloudflare: fake("page") });
+		const call = { code: "x", site: "swiggy.com" };
+		expect((await run(tool, call)).output[0].text).toContain("browser_setup");
+		expect((await run(tool, call)).output[0].text).toBe("page");
 	});
 });

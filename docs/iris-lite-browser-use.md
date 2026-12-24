@@ -9,7 +9,8 @@ Some sites refuse Cloudflare's browser, which identifies itself as a bot. With a
 [Browser Use](https://browser-use.com) API key, the `browser` tool can also run on
 their cloud browser with a residential proxy. It is optional and off by default.
 
-In Telegram, send `/browser` (Iris also offers this when a site blocks it). It
+In Telegram, send `/browser` (Iris also offers this for a site known to block, such as swiggy.com, or when
+one blocks it). It
 sends a link, good once for 10 minutes, to a page with the sign-up steps and a
 box for the key. Without Telegram, use the API:
 
