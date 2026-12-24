@@ -63,7 +63,7 @@ export class Tasks {
 
 	/** Keeps the task's latest message, which tells the router what an untitled task is about. */
 	note(id: string, text: string): void {
-		this.sql.exec("UPDATE iris_tasks SET summary = ? WHERE id = ?", text.slice(0, 200), id);
+		this.sql.exec("UPDATE iris_tasks SET summary = ? WHERE id = ?", text.slice(0, 2000), id);
 	}
 
 	/** The number of the task `key` was linked to; undefined when it never was. */

@@ -195,7 +195,13 @@ export class IrisChannel extends DurableObject<Env> {
 			if (!recent.length) return; // an empty task takes whatever comes
 			const tasks = this.#tasks.index();
 			await this.#loadSecrets();
-			const messages = routerPrompt(tasks, recent, text).map((m) => ({ ...m, content: redactKnownSecrets(m.content) }));
+			// Masked before the prompt clips anything: a secret cut in half would not be recognised.
+			const hide = redactKnownSecrets;
+			const messages = routerPrompt(
+				tasks.map((task) => ({ ...task, title: hide(task.title), summary: hide(task.summary) })),
+				recent.map((m) => ({ ...m, text: hide(m.text) })),
+				hide(text),
+			);
 			const answer = (await Promise.race([
 				this.env.AI.run(ROUTER_MODEL, { messages, max_tokens: 20, temperature: 0 }),
 				scheduler.wait(ROUTER_TIMEOUT_MS).then(() => {
@@ -211,7 +217,7 @@ export class IrisChannel extends DurableObject<Env> {
 			else {
 				const task = tasks.find((t) => t.n === decision.n)!;
 				this.#tasks.switchTo(task.n);
-				to = { n: task.n, title: task.title || task.summary.slice(0, MAX_TASK_TITLE) };
+				to = { n: task.n, title: titleOf(task.title || task.summary) };
 			}
 			this.ctx.storage.kv.put(TASK_BACK_KEY, from);
 			return { from, to: to.n, title: to.title, created: decision.kind === "new" };
