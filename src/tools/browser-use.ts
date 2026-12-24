@@ -4,20 +4,45 @@
 const API = "https://api.browser-use.com/api/v4/browsers";
 const PATH = /^\/v1\/devtools\/browser(?:\/([\w-]+))?(\/json\/(?:list|protocol))?$/;
 
+export const BROWSER_USE_KEY_SECRET = "browser-use-api-key";
+export const BROWSER_COUNTRY_SETTING = "browser_country";
+export const DEFAULT_BROWSER_COUNTRY = "in";
+
 export interface BrowserUseOptions {
-	apiKey: string;
-	/** Two-letter proxy country. */
-	country: string;
+	/** Read on every call, so PUT /config/browser needs no redeploy. */
+	settings(): Promise<{ apiKey: string; country: string }>;
+	/** Records which sessions are running, so they can be stopped before the key is removed. */
+	track?(sessionId: string, running: boolean): Promise<void>;
 	/** Hard cap on a session: Browser Use bills until it is stopped. Its maximum is 240. */
 	timeoutMinutes: number;
 	fetcher?: typeof fetch;
 }
 
-export function browserUseBinding({ apiKey, country, timeoutMinutes, fetcher = fetch }: BrowserUseOptions) {
-	const api = (path: string, method = "GET", body?: unknown) =>
+/**
+ * Stops a session, retrying what may pass: a session that is not stopped keeps billing, and the browser library
+ * only logs a failed close.
+ */
+export async function stopBrowserUseSession(apiKey: string, id: string, fetcher: typeof fetch = fetch, delayMs = 500): Promise<Response> {
+	for (let attempt = 1; ; attempt++) {
+		try {
+			const response = await fetcher(`${API}/${id}`, {
+				method: "PATCH",
+				headers: { "X-Browser-Use-API-Key": apiKey, "Content-Type": "application/json" },
+				body: JSON.stringify({ action: "stop" }),
+			});
+			if (attempt === 3 || (response.status !== 429 && response.status < 500)) return response;
+		} catch (error) {
+			if (attempt === 3) throw error;
+		}
+		await new Promise((resolve) => setTimeout(resolve, delayMs * attempt));
+	}
+}
+
+export function browserUseBinding({ settings, track, timeoutMinutes, fetcher = fetch }: BrowserUseOptions) {
+	const api = async (path: string, method = "GET", body?: unknown) =>
 		fetcher(`${API}${path}`, {
 			method,
-			headers: { "X-Browser-Use-API-Key": apiKey, "Content-Type": "application/json" },
+			headers: { "X-Browser-Use-API-Key": (await settings()).apiKey, "Content-Type": "application/json" },
 			body: body === undefined ? undefined : JSON.stringify(body),
 		});
 
@@ -30,11 +55,17 @@ export function browserUseBinding({ apiKey, country, timeoutMinutes, fetcher = f
 
 			if (!id) {
 				if (request.method !== "POST") return new Response("unsupported browser call", { status: 400 });
-				const created = await api("", "POST", { proxyCountryCode: country, timeout: timeoutMinutes });
+				const created = await api("", "POST", { proxyCountryCode: (await settings()).country, timeout: timeoutMinutes });
 				if (!created.ok) return created;
-				return Response.json({ sessionId: ((await created.json()) as { id: string }).id });
+				const sessionId = ((await created.json()) as { id: string }).id;
+				await track?.(sessionId, true);
+				return Response.json({ sessionId });
 			}
-			if (request.method === "DELETE") return api(`/${id}`, "PATCH", { action: "stop" });
+			if (request.method === "DELETE") {
+				const stopped = await stopBrowserUseSession((await settings()).apiKey, id, fetcher);
+				if (stopped.ok || stopped.status === 404) await track?.(id, false);
+				return stopped;
+			}
 
 			const found = await api(`/${id}`);
 			if (!found.ok) return found;

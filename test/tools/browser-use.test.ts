@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { browserUseBinding } from "../../src/tools/browser-use";
+import { browserUseBinding, stopBrowserUseSession } from "../../src/tools/browser-use";
 
 const CDP = "https://abc.cdp.example/?token=t";
 const SESSION = "https://localhost/v1/devtools/browser/s1";
@@ -12,7 +12,7 @@ function setup(session: object = { status: "active", cdpUrl: CDP }) {
 		if (url.includes("/json/version")) return Response.json({ webSocketDebuggerUrl: "wss://abc.cdp.example/devtools/browser/x?token=t" });
 		return Response.json([]);
 	});
-	const binding = browserUseBinding({ apiKey: "key", country: "in", timeoutMinutes: 240, fetcher: fetcher as typeof fetch });
+	const binding = browserUseBinding({ settings: async () => ({ apiKey: "key", country: "in" }), timeoutMinutes: 240, fetcher: fetcher as typeof fetch });
 	const calls = () => fetcher.mock.calls.map(([url]) => String(url));
 	return { binding, fetcher, calls };
 }
@@ -28,7 +28,7 @@ describe("browserUseBinding", () => {
 	});
 
 	it("passes a failed create through", async () => {
-		const binding = browserUseBinding({ apiKey: "bad", country: "in", timeoutMinutes: 1, fetcher: async () => new Response("no", { status: 401 }) });
+		const binding = browserUseBinding({ settings: async () => ({ apiKey: "bad", country: "in" }), timeoutMinutes: 1, fetcher: async () => new Response("no", { status: 401 }) });
 		const response = await binding.fetch("https://localhost/v1/devtools/browser", { method: "POST" });
 		expect(response.status).toBe(401);
 	});
@@ -76,5 +76,19 @@ describe("browserUseBinding", () => {
 		expect((await binding.fetch("https://localhost/v1/devtools/browser", { headers: { Upgrade: "websocket" } })).status).toBe(400);
 		expect((await binding.fetch("https://localhost/v1/other")).status).toBe(400);
 		expect(fetcher).not.toHaveBeenCalled();
+	});
+});
+
+describe("stopBrowserUseSession", () => {
+	it("retries a failure that may pass", async () => {
+		const fetcher = vi.fn().mockRejectedValueOnce(new Error("network")).mockResolvedValueOnce(new Response("", { status: 500 })).mockResolvedValue(new Response("ok"));
+		expect((await stopBrowserUseSession("key", "s1", fetcher as typeof fetch, 0)).status).toBe(200);
+		expect(fetcher).toHaveBeenCalledTimes(3);
+	});
+
+	it("does not retry a refusal", async () => {
+		const fetcher = vi.fn(async () => new Response("no", { status: 401 }));
+		await stopBrowserUseSession("key", "s1", fetcher as typeof fetch, 0);
+		expect(fetcher).toHaveBeenCalledTimes(1);
 	});
 });
