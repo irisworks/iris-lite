@@ -52,6 +52,7 @@ const RUN_WATCHDOG_MS = 90_000;
 const BROWSER_IDLE_UNTIL_KEY = "browser_idle_until";
 const BROWSER_CURRENT_KEY = "browser_current";
 const BROWSER_SESSION_KEY = "browser_use_session";
+const BROWSER_ASKED_KEY = "browser_setup_asked";
 const BROWSER_MAX_MINUTES = 240; // Browser Use's own maximum: an active task is never cut off
 
 // { provider } when IRIS_WEB_SEARCH_PROVIDER names one web_search accepts, otherwise {}: an
@@ -200,6 +201,11 @@ export class IrisChannel extends DurableObject<Env> {
 	#browserTool() {
 		if (!this.#browser || !this.#stealth) return undefined;
 		return routedBrowserTool({
+			offer: {
+				possible: () => this.#canAskApproval(),
+				asked: () => this.ctx.storage.kv.get<string[]>(BROWSER_ASKED_KEY) ?? [],
+				remember: (host) => this.ctx.storage.kv.put(BROWSER_ASKED_KEY, [...(this.ctx.storage.kv.get<string[]>(BROWSER_ASKED_KEY) ?? []), host]),
+			},
 			cloudflare: browserTool(this.#browser),
 			stealth: browserTool({ browser: this.#stealth, loader: this.#browser.loader }),
 			stealthConfigured: async () => (await this.env.IRIS_WORKSPACE.getByName("workspace").getSecret(BROWSER_USE_KEY_SECRET)) !== undefined,

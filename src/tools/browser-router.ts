@@ -23,6 +23,8 @@ export interface BrowserRoute {
 	/** The same tool on a Browser Use cloud browser. */
 	stealth: ToolRegistration;
 	stealthConfigured(): Promise<boolean>;
+	/** For offering the stronger browser up front: who can be asked, and the sites already asked about. */
+	offer: { possible(): Promise<boolean>; asked(): string[]; remember(host: string): void };
 	/** Called around every stealth call, to push the idle stop back. */
 	touchStealth(): Promise<void>;
 	/** The learned site list, shared by all conversations. */
@@ -78,7 +80,7 @@ function withRoutingHints(parameters: ToolRegistration["parameters"]): ToolRegis
 }
 
 /** One `browser` tool over both browsers. It keeps the name, so the approval checks still see every call. */
-export function routedBrowserTool({ cloudflare, stealth, stealthConfigured, touchStealth, sites, current }: BrowserRoute): ToolRegistration {
+export function routedBrowserTool({ cloudflare, stealth, stealthConfigured, offer, touchStealth, sites, current }: BrowserRoute): ToolRegistration {
 	return {
 		...cloudflare,
 		description: `${cloudflare.description}\n${ROUTING}`,
@@ -88,8 +90,18 @@ export function routedBrowserTool({ cloudflare, stealth, stealthConfigured, touc
 			const { code, task, site } = args as { code: string; task?: string; site?: string };
 			const run = (tool: ToolRegistration) => tool.execute({ code }, api, context);
 			if (!(await stealthConfigured())) {
-				const host = siteOf(site, code) ?? (await current.get())?.host;
+				const last = await current.get();
+				const active = last && Date.now() - last.at < BROWSER_IDLE_MS ? last : undefined;
+				const host = siteOf(site, code) ?? active?.host;
 				if (host) await current.set({ browser: "cloudflare", host, at: Date.now() });
+				// A listed site: ask before trying. Once per site in a conversation, and only where the owner can answer;
+				// advisory, so an owner who declines still gets the basic browser on the next call.
+				const related = (other: string) => host === other || host!.endsWith(`.${other}`) || other.endsWith(`.${host}`);
+				if (host && !offer.asked().some(related) && listed({ ...SEED_SITES, ...(await sites.read()) }, host) === "browser-use" && (await offer.possible())) {
+					offer.remember(host);
+					const ask = `Not run: ${host} usually blocks this browser. Call browser_setup to send the owner the steps for a stronger one, tell them that, and wait. If they would rather not, run this again.`;
+					return { output: [{ type: "text" as const, text: ask }] };
+				}
 				const result = await run(cloudflare);
 				if ("kind" in result && result.kind !== undefined) return result;
 				const output = (result as { output?: OutputPart[] }).output ?? [];
