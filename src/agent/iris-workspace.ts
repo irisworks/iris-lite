@@ -191,6 +191,16 @@ export class IrisWorkspace extends DurableObject<Env> {
 		return row && JSON.parse(row.value);
 	}
 
+	/** Browser Use sessions that are running (and billing), across conversations. */
+	browserSessions(): string[] {
+		return (this.getSetting("browser_sessions") as string[] | undefined) ?? [];
+	}
+
+	trackBrowserSession(id: string, running: boolean): void {
+		const others = this.browserSessions().filter((other) => other !== id);
+		this.setSetting("browser_sessions", running ? [...others, id] : others);
+	}
+
 	setSetting(key: string, value: unknown): void {
 		if (value === undefined) throw new Error(`setting "${key}" needs a value`);
 		this.ctx.storage.sql.exec("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", key, JSON.stringify(value));
