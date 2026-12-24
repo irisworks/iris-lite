@@ -150,6 +150,7 @@ export class IrisChannel extends DurableObject<Env> {
 
 	/** Starts a new task and makes it the active one. */
 	async newTask(title = ""): Promise<TaskInfo> {
+		await this.#inbox; // a message still being routed was sent first
 		const task = await this.#createTask(title);
 		this.#pin();
 		return task;
@@ -219,9 +220,9 @@ export class IrisChannel extends DurableObject<Env> {
 	}
 
 	/** `/back`: returns to the task the router switched from. */
-	#back(): string {
+	async #back(): Promise<string> {
 		const n = this.ctx.storage.kv.get<number>(TASK_BACK_KEY);
-		if (n === undefined || !this.switchTask(n)) return "There is no automatic switch to undo.";
+		if (n === undefined || !(await this.switchTask(n))) return "There is no automatic switch to undo.";
 		return `Back to task ${n}. Send your message again to run it here.`;
 	}
 
@@ -232,7 +233,8 @@ export class IrisChannel extends DurableObject<Env> {
 	}
 
 	/** Makes task number `n` the active one; false when there is none. */
-	switchTask(n: number): boolean {
+	async switchTask(n: number): Promise<boolean> {
+		await this.#inbox;
 		const switched = this.#tasks.switchTo(n);
 		if (switched) this.#pin();
 		return switched;
@@ -382,6 +384,7 @@ export class IrisChannel extends DurableObject<Env> {
 		const command = commandOf(text);
 		// A command is answered here and never reaches the model. A retried update (same id) does not run it twice.
 		if (command) {
+			await this.#inbox; // a command does not act ahead of a message still being routed
 			// One marker per update, so a late retry is still a no-op after other commands have run.
 			const done = `tg_command:${operationId}`;
 			// The second read is the single marker from before tasks, for an update redelivered across the upgrade.
@@ -406,9 +409,9 @@ export class IrisChannel extends DurableObject<Env> {
 						return `Started task ${task.n}. /tasks lists them all.`;
 					},
 					tasks: () => this.#tasksText(),
-					back: async () => this.#back(),
+					back: () => this.#back(),
 					switch: async () =>
-						this.switchTask(Number(argument)) ? `Switched to task ${Number(argument)}.` : `No such task.\n\n${await this.#tasksText()}`,
+						(await this.switchTask(Number(argument))) ? `Switched to task ${Number(argument)}.` : `No such task.\n\n${await this.#tasksText()}`,
 				},
 				async (reply) => {
 					// Marked once it ran (a failed command is retried by Telegram) and before the send, which can outlast the webhook.
@@ -578,6 +581,7 @@ export class IrisChannel extends DurableObject<Env> {
 
 	/** Aborts the conversation's running agent turns, in every task. */
 	async abort(): Promise<boolean> {
+		await this.#inbox;
 		this.#approvals.clear();
 		await this.#abortAll();
 		return true;
@@ -866,7 +870,8 @@ export class IrisChannel extends DurableObject<Env> {
 	}
 
 	/** Pi reset(): starts the active task's context afresh. Old entries stay stored behind the reset marker; messages() (getHistory) only sees what comes after it. */
-	resetConversation(handoff?: string): Promise<void> {
+	async resetConversation(handoff?: string): Promise<void> {
+		await this.#inbox;
 		return this.#reset(this.#tasks.active(), { handoff });
 	}
 

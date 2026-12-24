@@ -13,13 +13,14 @@ describe("task router", () => {
 	/** A private chat whose router answers `route.answer`. */
 	async function open() {
 		const sent: string[] = [];
-		const route = { answer: "current" as string | undefined, asked: 0 };
+		const route = { answer: "current" as string | undefined, asked: 0, delay: 0 };
 		harness = await createHarness({
 			fakeAi: true,
 			bindings: { TELEGRAM_BOT_TOKEN: "bot-token" },
 			outboundService: async (request) => {
 				if (request.url === "https://ai.test/run") {
 					route.asked++;
+					await new Promise((resolve) => setTimeout(resolve, route.delay));
 					if (route.answer === undefined) return new Response("broken", { status: 500 });
 					return new Response(JSON.stringify({ response: route.answer }));
 				}
@@ -65,6 +66,19 @@ describe("task router", () => {
 		expect(sent.at(-1)).toContain("2. Tax return (current)");
 		await say("/back");
 		expect(sent.at(-1)).toBe("There is no automatic switch to undo.");
+	});
+
+	it("does not let /new overtake a message still being routed", async () => {
+		const { sent, route, say, ask } = await open();
+		await ask("find flights to Tokyo");
+		route.delay = 1000;
+		const message = say("which of those is the cheapest");
+		await expect.poll(() => route.asked).toBe(1);
+		await say("/new");
+		await message;
+		await say("/tasks");
+		expect(sent.at(-1)).toContain("2. Untitled (current)");
+		expect((await harness.readHistory("tg-42")).history).toEqual([]);
 	});
 
 	it("stays put when the router fails, and tells API callers which task answered", async () => {
