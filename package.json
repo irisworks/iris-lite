@@ -14,7 +14,8 @@
 	},
 	"files": [
 		"dist",
-		"CHANGELOG.md"
+		"CHANGELOG.md",
+		"NOTICE"
 	],
 	"publishConfig": {
 		"access": "public",
