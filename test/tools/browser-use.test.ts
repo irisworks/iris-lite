@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { browserUseBinding, stopBrowserUseSession } from "../../src/tools/browser-use";
+import { browserLiveUrl, browserUseBinding, createBrowserProfile, stopBrowserUseSession } from "../../src/tools/browser-use";
 
 const CDP = "https://abc.cdp.example/?token=t";
 const SESSION = "https://localhost/v1/devtools/browser/s1";
@@ -90,5 +90,31 @@ describe("stopBrowserUseSession", () => {
 		const fetcher = vi.fn(async () => new Response("no", { status: 401 }));
 		await stopBrowserUseSession("key", "s1", fetcher as typeof fetch, 0);
 		expect(fetcher).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe("profile and live view", () => {
+	it("creates a profile and reports a refusal", async () => {
+		expect(await createBrowserProfile("key", (async () => Response.json({ id: "p1" })) as typeof fetch)).toBe("p1");
+		await expect(createBrowserProfile("key", (async () => new Response("", { status: 401 })) as typeof fetch)).rejects.toThrow("401");
+	});
+
+	it("gives a live link only for a running session", async () => {
+		const answer = (status: string) => (async () => Response.json({ status, liveUrl: "https://live" })) as typeof fetch;
+		expect(await browserLiveUrl("key", "s1", answer("active"))).toBe("https://live");
+		expect(await browserLiveUrl("key", "s1", answer("stopped"))).toBeUndefined();
+	});
+});
+
+describe("a profile they no longer have", () => {
+	it("is forgotten and the session is created without it", async () => {
+		const forget = vi.fn(async () => {});
+		const fetcher = vi.fn(async (_url: unknown, init?: RequestInit) =>
+			String(init?.body).includes("profileId") ? new Response("", { status: 404 }) : Response.json({ id: "s1" }),
+		);
+		const binding = browserUseBinding({ settings: async () => ({ apiKey: "key", country: "in" }), profile: { get: async () => "gone", forget }, timeoutMinutes: 1, fetcher: fetcher as typeof fetch });
+		const response = await binding.fetch("https://localhost/v1/devtools/browser", { method: "POST" });
+		expect(await response.json()).toEqual({ sessionId: "s1" });
+		expect(forget).toHaveBeenCalled();
 	});
 });
