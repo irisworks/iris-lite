@@ -166,12 +166,18 @@ export class IrisChannel extends DurableObject<Env> {
 		await Promise.all([...new Set([this.#tasks.active(), ...busy])].map((id) => this.harness.session(id).abort()));
 	}
 
-	/** Starts the task's context afresh. */
-	async #reset(task: string, handoff?: string): Promise<void> {
-		// An approval row does not name its task, so a reset that drops one stops every run rather than strand it.
-		if (this.#approvals.hasPending()) await this.#abortAll();
-		this.#approvals.clear();
-		await this.harness.session(task).reset(handoff);
+	/** Starts the task's context afresh, first stopping its run when `stop` is set. */
+	async #reset(task: string, { handoff, stop = false }: { handoff?: string; stop?: boolean } = {}): Promise<void> {
+		// An approval row does not name its task, but it belongs to a run: an idle task beside a running one does not own it.
+		const running = (await this.harness.pending()).map((operation) => operation.session);
+		if (!running.length || running.includes(task)) {
+			// Dropping one stops every run rather than strand it.
+			if (this.#approvals.hasPending()) await this.#abortAll();
+			this.#approvals.clear();
+		}
+		const session = this.harness.session(task);
+		if (stop) await session.abort();
+		await session.reset(handoff);
 	}
 
 	// The conversation's files, in this object's own SQLite, so deleting the object deletes them.
@@ -304,16 +310,12 @@ export class IrisChannel extends DurableObject<Env> {
 				return;
 			}
 			const task = this.#tasks.active();
-			const session = this.harness.session(task);
 			const replies = this.#replies();
 			const argument = commandArgument(text);
 			await runCommand(
 				command,
 				{
-					reset: async () => {
-						await session.abort();
-						await this.#reset(task);
-					},
+					reset: () => this.#reset(task, { stop: true }),
 					stop: () => this.abort(),
 					compact: async () => (await this.harness.conversation(task)).compact(undefined, BACKGROUND_CONTEXT),
 					new: async () => {
@@ -757,7 +759,7 @@ export class IrisChannel extends DurableObject<Env> {
 
 	/** Pi reset(): starts the active task's context afresh. Old entries stay stored behind the reset marker; messages() (getHistory) only sees what comes after it. */
 	resetConversation(handoff?: string): Promise<void> {
-		return this.#reset(this.#tasks.active(), handoff);
+		return this.#reset(this.#tasks.active(), { handoff });
 	}
 
 	/** The active task's transcript since the newest reset, in core's log.jsonl shape - see messages.ts's toHistory() for why this isn't the raw EntryRecord[]. */
