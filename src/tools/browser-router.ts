@@ -149,15 +149,14 @@ export function routedBrowserTool({ cloudflare, stealth, stealthConfigured, offe
 }
 
 /** Ends the browser session: a cloud browser bills until it is stopped. */
-export function stopBrowserTool(stop: () => Promise<void>) {
+export function stopBrowserTool(stop: () => Promise<string | void>) {
 	return defineTool({
 		name: "stop_browser",
 		description:
 			"Close the browser once the browsing task is finished, to stop it costing money. Open tabs are lost. Do not call it while waiting for the user (an OTP, a choice, an approval) and you still need the page.",
 		parameters: obj({}),
 		execute: async () => {
-			await stop();
-			return { output: [{ type: "text", text: "Browser closed." }] };
+			return { output: [{ type: "text", text: (await stop()) ?? "Browser closed." }] };
 		},
 	});
 }

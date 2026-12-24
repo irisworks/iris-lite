@@ -510,7 +510,13 @@ export class IrisChannel extends DurableObject<Env> {
 		fileTools: fileTools(this.#workspace),
 		bash: this.env.IRIS_SANDBOX_ENABLED === "true" ? (command) => this.#runInSandbox(command) : undefined,
 		browserTool: this.#browserTool(),
-		stopBrowser: this.#browser ? () => this.#stopBrowsers() : undefined,
+		stopBrowser: this.#browser
+			? async () => {
+					// shortcut: one browser per chat, so it stays open while another task has a run; give each task its own if they clash.
+					if (new Set((await this.harness.pending()).map((operation) => operation.session)).size > 1) return "Left open: another task is running.";
+					await this.#stopBrowsers();
+				}
+			: undefined,
 		browserSetup: this.#browser ? this.#browserSetup() : undefined,
 		liveView: this.#browser
 			? { canSend: () => this.#canAskApproval(), liveUrl: () => this.#liveUrl(), send: async (text) => (await this.#replies()?.notice(text, { preview: false })) ?? false }
