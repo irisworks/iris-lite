@@ -3,6 +3,13 @@ import type { SqlStorage } from "../secrets/secret-store";
 /** pi's root session. A chat that predates tasks keeps its transcript there, as task 1. */
 const FIRST_TASK = "1";
 
+/** A task as users see it. `n` is its number for /switch: creation order, so it never moves. */
+export interface TaskInfo {
+	n: number;
+	title: string;
+	active: boolean;
+}
+
 /**
  * One chat's tasks, each a pi session in the chat's own object. The active task is the last one used. The links
  * remember which task an operation or a reminder belongs to, so a later switch cannot move it.
@@ -18,6 +25,19 @@ export class Tasks {
 
 	active(): string {
 		return (this.sql.exec("SELECT id FROM iris_tasks ORDER BY last_used DESC LIMIT 1").toArray()[0] as { id: string }).id;
+	}
+
+	list(): TaskInfo[] {
+		const active = this.active();
+		const rows = this.sql.exec("SELECT rowid AS n, id, title FROM iris_tasks ORDER BY rowid").toArray() as { n: number; id: string; title: string }[];
+		return rows.map(({ n, id, title }) => ({ n, title, active: id === active }));
+	}
+
+	/** Makes task number `n` the active one; false when there is none. */
+	switchTo(n: number): boolean {
+		const row = this.sql.exec("SELECT id FROM iris_tasks WHERE rowid = ?", n).toArray()[0] as { id: string } | undefined;
+		if (row) this.use(row.id);
+		return row !== undefined;
 	}
 
 	/** Makes `id` the active task, adding it first when it is new. */
