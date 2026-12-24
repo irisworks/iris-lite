@@ -50,11 +50,14 @@ you do not replace someone else's deploy.
 
 ### Without a terminal
 
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https%3A%2F%2Fgithub.com%2Firisworks%2Firis-lite%2Ftree%2Fmain%2Ftemplate)
+
 The [Deploy to Cloudflare button](docs/iris-lite-deploy-button.md) copies
 [`template/`](template/) into your own GitHub repo and deploys it.
 
-> **Not usable yet:** the template installs `@irisworks/iris-lite` from npm, and
-> the package has not been published. Use the script above.
+> **Heads up:** the template installs `@irisworks/iris-lite` from npm, and the
+> package has not been published yet, so the button fails at the install step
+> until it is. Use the script above for now.
 
 ## Talking to Iris
 
