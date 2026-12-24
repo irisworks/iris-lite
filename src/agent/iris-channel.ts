@@ -183,6 +183,7 @@ export class IrisChannel extends DurableObject<Env> {
 	 */
 	async #route(text: string, operationId: string): Promise<{ from: number; to: number; title: string; created: boolean } | undefined> {
 		if (this.#tasks.linked(`op:${operationId}`) !== undefined) return; // a retry stays where it first went
+		this.ctx.storage.kv.delete(TASK_BACK_KEY); // /back undoes only the latest message's switch
 		const pinned = this.ctx.storage.kv.get(TASK_PINNED_KEY);
 		this.ctx.storage.kv.delete(TASK_PINNED_KEY);
 		if (pinned || !shouldRoute(text)) return;
@@ -222,7 +223,12 @@ export class IrisChannel extends DurableObject<Env> {
 	/** `/back`: returns to the task the router switched from. */
 	async #back(): Promise<string> {
 		const n = this.ctx.storage.kv.get<number>(TASK_BACK_KEY);
-		if (n === undefined || !(await this.switchTask(n))) return "There is no automatic switch to undo.";
+		if (n === undefined) return "There is no automatic switch to undo.";
+		// The run the misrouted message started stops: it is about to be sent again.
+		const wrong = this.#tasks.active();
+		await this.harness.session(wrong).abort();
+		this.#approvals.clear(wrong);
+		if (!(await this.switchTask(n))) return "There is no automatic switch to undo.";
 		return `Back to task ${n}. Send your message again to run it here.`;
 	}
 

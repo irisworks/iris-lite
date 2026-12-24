@@ -43,7 +43,7 @@ a long quiet may take a moment longer. The conversation sends its own reply, so 
 - **Automatic tasks.** Before a message to an idle chat is run, a small model on Workers AI (even when
   the chat model is from another provider) is shown the task list and the current task's last messages,
   and may move the message to another task or a new one. The chat is told, and `/back` returns to the
-  previous task; send the message again to run it there. Replies to a message, messages of one or two
+  previous task, stopping what the message started; send it again to run it there. It works until the next message. Replies to a message, messages of one or two
   short words, and the first message after `/new`, `/switch` or `/back` are not moved. If the model fails
   or takes over 5 seconds, the message stays on the current task.
 - **Commands.** `/new [title]` starts a task with a clean context, `/tasks` lists the chat's tasks and

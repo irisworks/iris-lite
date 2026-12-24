@@ -81,6 +81,17 @@ describe("task router", () => {
 		expect((await harness.readHistory("tg-42")).history).toEqual([]);
 	});
 
+	it("forgets the switch once another message follows it", async () => {
+		const { sent, route, say, ask } = await open();
+		await ask("find flights to Tokyo");
+		route.answer = "new: Tax return";
+		await ask("help me with my tax return");
+		route.answer = "current";
+		await ask("which forms will I need for that");
+		await say("/back");
+		expect(sent.at(-1)).toBe("There is no automatic switch to undo.");
+	});
+
 	it("stays put when the router fails, and tells API callers which task answered", async () => {
 		const { route } = await open();
 		const { id } = await harness.createSession();
