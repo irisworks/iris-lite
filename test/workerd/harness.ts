@@ -73,7 +73,7 @@ export interface HarnessOptions {
 	/** Merged over the defaults (IRIS_API_TOKEN, IRIS_MODEL_PROVIDER: "stub"); set IRIS_MODEL_PROVIDER to override the stub. */
 	bindings?: Record<string, string>;
 	/** Answers the Worker's own outbound requests, in place of the network. */
-	outboundService?: () => Promise<never>;
+	outboundService?: (request: { url: string; text(): Promise<string> }) => Promise<any>;
 	/** Rebuilds the Worker bundle fresh instead of reusing the cached one - simulateRedeploy's own flag. */
 	freshBuild?: boolean;
 }

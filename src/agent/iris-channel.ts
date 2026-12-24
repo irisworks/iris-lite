@@ -23,7 +23,7 @@ const MIN_AGENT_INTERVAL_MS = 5 * 60_000;
 import type { IrisExtensionOptions } from "./iris-extension";
 import { applyWrite, memoryUserId, type MemoryScope } from "./memory";
 import { traceTurn } from "../observability/turn-trace";
-import { Tasks } from "./tasks";
+import { Tasks, type TaskInfo } from "./tasks";
 import { irisRegistry } from "./iris-registry";
 import {
 	liveModels,
@@ -37,7 +37,7 @@ import {
 } from "../models/live-models";
 import { DEFAULT_MESSAGE_TIMEOUT_MS, OPERATION_PEEK_TIMEOUT_MS, toHistory, type HistoryEntryWire, type OperationStatus } from "./messages";
 import { diffView, formatSse, redactEvent, SSE_PING } from "./stream";
-import { chatTarget, commandOf, deliverAnswer, deliveredStore, EMPTY_ANSWER_REPLY, MODEL_ERROR_REPLY, runCommand, TelegramReplies } from "../transports/telegram/telegram-reply";
+import { chatTarget, commandArgument, commandOf, deliverAnswer, deliveredStore, EMPTY_ANSWER_REPLY, MODEL_ERROR_REPLY, runCommand, TelegramReplies } from "../transports/telegram/telegram-reply";
 import { availableSkills } from "../skills";
 import { runCodeBackend, runCodeTool } from "../tools/run-code";
 import { BROWSER_IDLE_MS, routedBrowserTool, sendBrowserSetupLink, type BrowserSetupDeps, type CurrentBrowser } from "../tools/browser-router";
@@ -50,6 +50,7 @@ const WEB_SEARCH_PROVIDERS = new Set(["ceramic", "exa", "linkup"]);
 const SANDBOX_IDLE_UNTIL_KEY = "sandbox_idle_until";
 const RUN_WATCHDOG_UNTIL_KEY = "run_watchdog_until";
 const RUN_WATCHDOG_MS = 90_000;
+const MAX_TASK_TITLE = 80;
 const BROWSER_IDLE_UNTIL_KEY = "browser_idle_until";
 const BROWSER_CURRENT_KEY = "browser_current";
 const BROWSER_SESSION_KEY = "browser_use_session";
@@ -137,10 +138,26 @@ export class IrisChannel extends DurableObject<Env> {
 	}
 
 	/** Starts a new task and makes it the active one. */
-	async newTask(title?: string): Promise<string> {
+	async newTask(title = ""): Promise<TaskInfo> {
 		const { id } = await this.harness.sessions.create();
-		this.#tasks.use(id, title);
-		return id;
+		this.#tasks.use(id, title.replace(/\s+/g, " ").trim().slice(0, MAX_TASK_TITLE));
+		return this.#tasks.list().find((task) => task.active)!;
+	}
+
+	/** This chat's tasks, in number order. */
+	async listTasks(): Promise<TaskInfo[]> {
+		await this.#loadSecrets();
+		return this.#tasks.list().map((task) => ({ ...task, title: redactKnownSecrets(task.title) }));
+	}
+
+	/** Makes task number `n` the active one; false when there is none. */
+	switchTask(n: number): boolean {
+		return this.#tasks.switchTo(n);
+	}
+
+	async #tasksText(): Promise<string> {
+		const lines = (await this.listTasks()).map((task) => `${task.n}. ${task.title || "Untitled"}${task.active ? " (current)" : ""}`);
+		return `${lines.join("\n")}\n\n/switch <number> goes to a task, /new starts one.`;
 	}
 
 	/** Stops every task with work under way, and the active one. */
@@ -277,16 +294,19 @@ export class IrisChannel extends DurableObject<Env> {
 		const command = commandOf(text);
 		// A command is answered here and never reaches the model. A retried update (same id) does not run it twice.
 		if (command) {
-			if (this.ctx.storage.kv.get<string>("tg_command") === operationId) return;
+			// One marker per update, so a late retry is still a no-op after other commands have run.
+			const done = `tg_command:${operationId}`;
+			if (this.ctx.storage.kv.get(done)) return;
 			if (command === "browser") {
 				const outcome = this.#browser ? await sendBrowserSetupLink(this.#browserSetup()) : "This deployment has no browser, so there is nothing to set up.";
 				if (!outcome.startsWith("Sent")) await this.#replies()?.notice(outcome);
-				this.ctx.storage.kv.put("tg_command", operationId);
+				this.ctx.storage.kv.put(done, true);
 				return;
 			}
 			const task = this.#tasks.active();
 			const session = this.harness.session(task);
 			const replies = this.#replies();
+			const argument = commandArgument(text);
 			await runCommand(
 				command,
 				{
@@ -296,10 +316,20 @@ export class IrisChannel extends DurableObject<Env> {
 					},
 					stop: () => this.abort(),
 					compact: async () => (await this.harness.conversation(task)).compact(undefined, BACKGROUND_CONTEXT),
+					new: async () => {
+						const task = await this.newTask(argument);
+						return `Started task ${task.n}. /tasks lists them all.`;
+					},
+					tasks: () => this.#tasksText(),
+					switch: async () =>
+						this.switchTask(Number(argument)) ? `Switched to task ${Number(argument)}.` : `No such task.\n\n${await this.#tasksText()}`,
 				},
-				replies && ((text) => replies.notice(text)),
+				async (reply) => {
+					// Marked once it ran (a failed command is retried by Telegram) and before the send, which can outlast the webhook.
+					this.ctx.storage.kv.put(done, true);
+					await replies?.notice(reply);
+				},
 			);
-			this.ctx.storage.kv.put("tg_command", operationId); // after it ran: a failed command is retried by Telegram
 			return;
 		}
 		// A message during a run joins it after the current tool round; otherwise it starts one.
