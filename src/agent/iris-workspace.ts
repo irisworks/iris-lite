@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { secretMatches } from "../secrets/secret-matches";
 import { BROWSER_PROFILE_SETTING, createBrowserProfile } from "../tools/browser-use";
 import type { BrowserName, SiteList } from "../tools/browser-router";
 import { SESSION_USER_ID_RE } from "@irisworks/iris-runtime/transport-types";
@@ -203,6 +204,29 @@ export class IrisWorkspace extends DurableObject<Env> {
 		this.setSetting("browser_sessions", running ? [...others, id] : others);
 	}
 
+	/** A link to the browser setup page: one token at a time (asking again extends it), ten minutes, one use. Undefined before Telegram is set up. */
+	browserSetupLink(): string | undefined {
+		const webhook = this.getSetting("telegram_webhook_url") as string | undefined;
+		if (!webhook) return undefined;
+		const live = this.getSetting("browser_setup") as { token: string; until: number } | undefined;
+		// Reused while unexpired, so a second request does not kill the link the owner already has open.
+		const token = live && Date.now() < live.until ? live.token : Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) => b.toString(16).padStart(2, "0")).join("");
+		this.setSetting("browser_setup", { token, until: Date.now() + 10 * 60_000 });
+		return `${new URL(webhook).origin}/browser/setup#${token}`;
+	}
+
+	checkBrowserSetupToken(token: string): boolean {
+		const issued = this.getSetting("browser_setup") as { token: string; until: number } | undefined;
+		return issued !== undefined && Date.now() < issued.until && secretMatches(token, issued.token);
+	}
+
+	/** Spends the token; false when it was already spent. */
+	useBrowserSetupToken(token: string): boolean {
+		const valid = this.checkBrowserSetupToken(token);
+		if (valid) this.deleteSetting("browser_setup");
+		return valid;
+	}
+
 	#creatingProfile?: Promise<string | undefined>;
 
 	/** The owner's Browser Use profile, created once. Without one the browser still works; logins are just not kept. */
@@ -260,6 +284,7 @@ export class IrisWorkspace extends DurableObject<Env> {
 
 	resetTelegramClaim(): void {
 		this.#claim().reset();
+		this.deleteSetting("browser_setup"); // a link sent to the old owner must die with the claim
 	}
 
 	/** A memory layer's text; "" when empty. `owner` is the user id for "user", "" for "global". */

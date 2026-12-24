@@ -7,7 +7,8 @@ import { secretMatches } from "../secrets/secret-matches";
 // /setup is static markup with no secrets in it - the API calls it makes from
 // the browser (POST /telegram/claim, GET /setup/status) still go through this
 // same gate, with the user pasting their own token into the page's form.
-const OPEN_PATHS = new Set(["/health", "/telegram/webhook", "/setup"]);
+// /browser/setup checks its own one-time token on every change (see browser-setup.ts).
+const OPEN_PATHS = new Set(["/health", "/telegram/webhook", "/setup", "/browser/setup"]);
 
 // Case-sensitive on purpose (IRIS-309): a lowercase "bearer" is refused even with the right
 // token, by design - stricter than the Authorization header spec allows.
