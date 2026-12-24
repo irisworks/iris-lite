@@ -71,7 +71,7 @@ function webSearchProviderOption(value: string | undefined): { provider: "cerami
  * The model is env-config by default (liveModels(this.env), resolved
  * synchronously - PiHarness needs defaults.model at construction). A
  * PUT /config/model override is refreshed and applied before every new turn,
- * so a cold object's first turn and existing sessions use the latest config.
+ * to the session that turn runs in, so every task uses the latest config.
  */
 export class IrisChannel extends DurableObject<Env> {
 	constructor(ctx: DurableObjectState, env: Env) {
@@ -84,22 +84,23 @@ export class IrisChannel extends DurableObject<Env> {
 
 	readonly #tasks = new Tasks(this.ctx.storage.sql);
 
-	#appliedModel = "";
+	/** The model last applied to each session since this object woke. */
+	readonly #appliedModel = new Map<string, string>();
 
 	/**
-	 * Refreshes model settings and applies them to this session before a turn starts. A stored setting that cannot
+	 * Refreshes model settings and applies them to one session before a turn starts. A stored setting that cannot
 	 * be applied (an unreadable key after an encryption-key rotation, say) keeps the current model: it must not
 	 * fail every message.
 	 */
-	async #applyModelOverride(): Promise<void> {
+	async #applyModelOverride(task: string): Promise<void> {
 		try {
-			await this.#refreshModel();
+			await this.#refreshModel(task);
 		} catch (error) {
 			console.error("model override failed; keeping the current model", error);
 		}
 	}
 
-	async #refreshModel(): Promise<void> {
+	async #refreshModel(task: string): Promise<void> {
 		const workspace = this.env.IRIS_WORKSPACE.getByName("workspace");
 		const [provider, model, baseUrl, region, apiKey, costPerMillionInput, costPerMillionOutput] = await Promise.all([
 			workspace.getSetting(MODEL_PROVIDER_SETTING) as Promise<string | undefined>,
@@ -116,13 +117,11 @@ export class IrisChannel extends DurableObject<Env> {
 		// The limited-model note (and anything else keyed on which provider is actually in use) must
 		// follow this override, not the deploy-time snapshot `liveModels(this.env)` took at construction.
 		this.#models.selectedProvider = override.selectedProvider;
-		const modelRef = { provider: override.model.provider, modelId: override.model.id };
-		const root = await this.harness.root({ agent: { model: modelRef } });
-		const applied = `${modelRef.provider}/${modelRef.modelId}`;
-		if (!root.created && applied !== this.#appliedModel) {
-			await root.session.setModel({ provider: modelRef.provider, id: modelRef.modelId });
-		}
-		this.#appliedModel = applied;
+		const { provider: providerId, id } = override.model;
+		const applied = `${providerId}/${id}`;
+		if (this.#appliedModel.get(task) === applied) return;
+		await this.harness.session(task).setModel({ provider: providerId, id });
+		this.#appliedModel.set(task, applied);
 	}
 
 	/** The task an operation belongs to: the one it was first submitted to, so a retry after a switch cannot run twice. */
@@ -130,10 +129,10 @@ export class IrisChannel extends DurableObject<Env> {
 		return this.#tasks.link(`op:${operationId}`, task);
 	}
 
-	/** Submits to the operation's task. */
+	/** Submits to the operation's task, with the current model applied to it. */
 	async #submit(input: string, options: PiSubmitOptions & { operationId: string }, task?: string) {
 		const id = this.#taskFor(options.operationId, task);
-		await this.#applyModelOverride();
+		await this.#applyModelOverride(id);
 		return this.harness.session(id).submit(input, options);
 	}
 
