@@ -2,7 +2,8 @@
  * Picks the task an idle chat's next message belongs to. The prompt, the skip rule and the parsing are pure;
  * the model call is the caller's (see iris-channel.ts), so the same prompt can be run from a test against a real model.
  */
-export const ROUTER_MODEL = "@cf/meta/llama-3.1-8b-instruct-fp8";
+/** Used when the chat is on Anthropic; any other provider routes with the chat's own model. */
+export const ANTHROPIC_ROUTER_MODEL = "claude-haiku-5-5";
 
 export interface RouterTask {
 	n: number;

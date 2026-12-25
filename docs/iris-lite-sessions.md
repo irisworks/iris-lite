@@ -23,7 +23,7 @@ others, and `reset` leaves it alone. `stop_browser` leaves the chat's shared
 browser open while another task has a run.
 
 A message to an idle conversation may be moved to another task, or a new one,
-by a small router model on Workers AI (see [Telegram](iris-lite-telegram)). The
+by a short router call on the chat's own provider (see [Telegram](iris-lite-telegram)). The
 `message` and `operations` responses carry `task`, the number of the task that
 answered, and `message` also carries `switchedFrom` when the router moved it.
 Switch back with the route below. A retried request is never moved again.
