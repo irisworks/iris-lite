@@ -1,0 +1,45 @@
+name: Docs Guard
+
+# Behavior-changing PRs must update the changelog and docs in the same PR.
+# Escape hatches (maintainer-applied labels): docs-not-needed, changelog-not-needed.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+jobs:
+  docs-guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Require changelog + docs updates for behavior changes
+        env:
+          SKIP_DOCS: ${{ contains(github.event.pull_request.labels.*.name, 'docs-not-needed') }}
+          SKIP_CHANGELOG: ${{ contains(github.event.pull_request.labels.*.name, 'changelog-not-needed') }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          CHANGED="$(git diff --no-renames --name-only "origin/$BASE_REF"...HEAD)"
+          echo "Changed files:"
+          echo "$CHANGED"
+
+          # package.json files are left out on purpose, so Dependabot bumps do not trip the guard.
+          if ! echo "$CHANGED" | grep -qE '^(src/|scripts/|template/(src/|container/|wrangler)|wrangler)'; then
+            echo "No behavior-relevant paths changed - guard passes."
+            exit 0
+          fi
+
+          fail=0
+          if [ "$SKIP_CHANGELOG" != "true" ] && ! echo "$CHANGED" | grep -qx 'CHANGELOG.md'; then
+            echo "::error::Add an entry to CHANGELOG.md under [Unreleased], or ask a maintainer for the 'changelog-not-needed' label."
+            fail=1
+          fi
+          if [ "$SKIP_DOCS" != "true" ] && ! echo "$CHANGED" | grep -qE '^(docs/|README\.md$)'; then
+            echo "::error::Update docs/ or README.md, or ask a maintainer for the 'docs-not-needed' label."
+            fail=1
+          fi
+          exit "$fail"
