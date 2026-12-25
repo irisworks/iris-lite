@@ -18,6 +18,19 @@ describe("Tasks", () => {
 		expect(new Tasks(sql).active()).toBe("1");
 	});
 
+	it("numbers tasks in creation order and switches by number", () => {
+		const tasks = new Tasks(nodeSql());
+		tasks.use("57", "trip");
+		expect(tasks.switchTo(1)).toBe(true);
+		expect(tasks.list()).toEqual([
+			{ n: 1, title: "", active: true },
+			{ n: 2, title: "trip", active: false },
+		]);
+		expect(tasks.switchTo(3)).toBe(false);
+		expect(tasks.switchTo(Number("two"))).toBe(false);
+		expect(tasks.active()).toBe("1");
+	});
+
 	it("keeps an operation on the task it was first linked to", () => {
 		const tasks = new Tasks(nodeSql());
 		expect(tasks.link("op:a", "1")).toBe("1");

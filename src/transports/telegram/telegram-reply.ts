@@ -20,10 +20,17 @@ export function chatTarget(name: string | undefined): ChatTarget | undefined {
 	return { chatId: (m[1] ? -1 : 1) * Number(m[2]), ...(m[3] === undefined ? {} : { threadId: Number(m[3]) }) };
 }
 
-/** The command in a message, if it is one of ours: `/reset`, `/stop@my_bot` (group form), `/compact` or `/browser`. */
-export function commandOf(text: string): "reset" | "stop" | "compact" | "browser" | undefined {
-	const m = /^\/(reset|stop|compact|browser)(?:@\w+)?(?:\s|$)/i.exec(text.trim());
-	return m?.[1].toLowerCase() as "reset" | "stop" | "compact" | "browser" | undefined;
+type CommandName = "reset" | "stop" | "compact" | "browser" | "new" | "tasks" | "switch";
+
+/** The command in a message, if it is one of ours: `/reset`, `/stop@my_bot` (group form), `/new title`, ... */
+export function commandOf(text: string): CommandName | undefined {
+	const m = /^\/(reset|stop|compact|browser|new|tasks|switch)(?:@\w+)?(?:\s|$)/i.exec(text.trim());
+	return m?.[1].toLowerCase() as CommandName | undefined;
+}
+
+/** What follows the command: the title in `/new trip`, the number in `/switch 2`. */
+export function commandArgument(text: string): string {
+	return text.trim().replace(/^\S+\s*/, "");
 }
 
 /** The text parts of a pi-ai assistant message, joined. Empty for a tool-calling message with no text. */
@@ -75,10 +82,10 @@ export function replyFor(messages: readonly unknown[] | undefined): { text: stri
 }
 
 /** The reply hook's whole job: log why an answer was empty or cut short, then send what `replyFor` chose. */
-export async function deliverAnswer(replies: TelegramReplies | undefined, entryId: number, messages: readonly unknown[], warn: (line: string) => void): Promise<void> {
+export async function deliverAnswer(replies: TelegramReplies | undefined, entryId: number, messages: readonly unknown[], warn: (line: string) => void, label = ""): Promise<void> {
 	const { text, logReason } = replyFor(messages);
 	if (logReason) warn(`telegram answer ${entryId} had no text or was cut short (${logReason})`);
-	await replies?.deliver(entryId, text);
+	await replies?.deliver(entryId, text && label + text);
 }
 
 export interface TelegramApiOptions {
@@ -213,7 +220,8 @@ export class TelegramReplies {
 /** The commands `runCommand` acknowledges; `/browser` answers with its own message. */
 export type Command = Exclude<NonNullable<ReturnType<typeof commandOf>>, "browser">;
 
-const ACK: Record<Command, string> = { reset: "Started a new conversation.", stop: "Stopped.", compact: "Compacting the conversation." };
+/** Fixed acknowledgements; a command with none here answers with what it returns. */
+const ACK: Partial<Record<Command, string>> = { reset: "Started a new conversation.", stop: "Stopped.", compact: "Compacting the conversation." };
 
 /** Runs a command and says so in the chat. The acknowledgement is best effort and never fails the command. */
 export async function runCommand(
@@ -221,6 +229,6 @@ export async function runCommand(
 	ops: Record<Command, () => Promise<unknown>>,
 	notice: ((text: string) => Promise<unknown>) | undefined,
 ): Promise<void> {
-	await ops[command]();
-	await notice?.(ACK[command]);
+	const result = await ops[command]();
+	await notice?.(ACK[command] ?? String(result));
 }

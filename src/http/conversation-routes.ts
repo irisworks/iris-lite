@@ -9,6 +9,8 @@ export const HISTORY_PATH = /^\/sessions\/([\w-]{1,128})\/history$/;
 export const STOP_PATH = /^\/sessions\/([\w-]{1,128})\/stop$/;
 export const RESET_PATH = /^\/sessions\/([\w-]{1,128})\/reset$/;
 export const INJECT_TURN_PATH = /^\/sessions\/([\w-]{1,128})\/inject-turn$/;
+export const TASKS_PATH = /^\/sessions\/([\w-]{1,128})\/tasks$/;
+export const TASK_SWITCH_PATH = /^\/sessions\/([\w-]{1,128})\/tasks\/(\d{1,9})\/switch$/;
 
 /**
  * 404 when the registry has no active row for this id. Without it a typo (or an id already deleted) reaches
@@ -131,5 +133,32 @@ export async function injectTurn(request: Request, env: Env, requestId: string, 
 	}
 	if (!body.text) return errorResponse(400, "bad_request", "text is required", requestId);
 	await env.IRIS_CHANNEL.getByName(sessionId).injectTurn(body.text, requestId);
+	return Response.json({ status: "ok" });
+}
+
+/** GET /sessions/:id/tasks lists the tasks; POST (`{ title? }`) starts one and makes it active, like /new. */
+export async function sessionTasks(request: Request, env: Env, requestId: string, sessionId: string): Promise<Response> {
+	if (request.method !== "GET" && request.method !== "POST") return errorResponse(405, "method_not_allowed", "use GET or POST", requestId);
+	const missing = await requireSession(env, requestId, sessionId);
+	if (missing) return missing;
+	const channel = env.IRIS_CHANNEL.getByName(sessionId);
+	if (request.method === "GET") return Response.json({ tasks: await channel.listTasks() });
+	let title: unknown;
+	try {
+		const text = await request.text();
+		title = text ? (JSON.parse(text) as { title?: unknown } | null)?.title : undefined;
+	} catch {
+		return errorResponse(400, "bad_request", "invalid JSON body", requestId);
+	}
+	if (title !== undefined && typeof title !== "string") return errorResponse(400, "bad_request", "title must be a string", requestId);
+	return Response.json(await channel.newTask(title), { status: 201 });
+}
+
+/** POST /sessions/:id/tasks/:n/switch - makes task `n` active, like /switch. */
+export async function switchTask(request: Request, env: Env, requestId: string, sessionId: string, n: number): Promise<Response> {
+	if (request.method !== "POST") return errorResponse(405, "method_not_allowed", "use POST", requestId);
+	const missing = await requireSession(env, requestId, sessionId);
+	if (missing) return missing;
+	if (!(await env.IRIS_CHANNEL.getByName(sessionId).switchTask(n))) return errorResponse(404, "not_found", "task not found", requestId);
 	return Response.json({ status: "ok" });
 }

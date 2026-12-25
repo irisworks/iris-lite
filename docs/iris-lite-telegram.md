@@ -40,8 +40,10 @@ a long quiet may take a moment longer. The conversation sends its own reply, so 
   tool call), the chat gets "I could not finish that. Please try again." instead of silence, and the Worker
   log gets a line `telegram answer <n> had no text (stopReason=... parts=...)`. A run that fails
   outright (the model errors) still sends nothing; see [Troubleshooting](iris-lite-troubleshooting).
-- **Commands.** `/reset` starts a new conversation, `/stop` stops the running work and `/compact`
-  summarises the history. The model never sees them. A message sent while the agent is working joins
+- **Commands.** `/new [title]` starts a task with a clean context, `/tasks` lists the chat's tasks and
+  `/switch <number>` goes back to one. `/reset` starts the current task over, `/compact` summarises its
+  history and `/stop` stops all running work. An answer from a task you have since left starts with `[task <number>]`; a reply to it still
+  goes to the active task, so `/switch` first. A list too long for one message leaves out the oldest tasks. The model never sees them. A message sent while the agent is working joins
   that work after its current tool step.
 - **Files.** A document, photo (the largest size), voice note, audio or video is downloaded by the
   conversation itself and saved under `/workspace/attachments`, with the same names and size limits

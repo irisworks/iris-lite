@@ -5,7 +5,7 @@ import { registerSecretValue } from "@irisworks/iris-runtime/redact";
 import { describe, expect, it, vi } from "vitest";
 import { fileTools } from "../../../src/tools/files";
 import { irisRegistry } from "../../../src/agent/iris-registry";
-import { answerText, callTelegram, chatTarget, commandOf, deliverAnswer, deliveredStore, EMPTY_ANSWER_REPLY, replyFor, runCommand, TelegramReplies, TRUNCATED_ANSWER_SUFFIX } from "../../../src/transports/telegram/telegram-reply";
+import { answerText, callTelegram, chatTarget, commandArgument, commandOf, deliverAnswer, deliveredStore, EMPTY_ANSWER_REPLY, replyFor, runCommand, TelegramReplies, TRUNCATED_ANSWER_SUFFIX } from "../../../src/transports/telegram/telegram-reply";
 import { fakeMemory } from "../../fake-memory";
 import { nodeWorkspace } from "../../node-workspace";
 
@@ -34,12 +34,16 @@ describe("helpers", () => {
 		expect(chatTarget("tg-n1001234-7")).toEqual({ chatId: -1001234, threadId: 7 });
 		expect(chatTarget("web-1")).toBeUndefined();
 	});
-	it("recognises only /reset, /stop and /compact", () => {
+	it("recognises only its own commands", () => {
 		expect(commandOf("/reset")).toBe("reset");
 		expect(commandOf(" /STOP@iris_bot now")).toBe("stop");
 		expect(commandOf("/compact")).toBe("compact");
 		expect(commandOf("/resetting")).toBeUndefined();
 		expect(commandOf("please /reset")).toBeUndefined();
+		expect(commandOf("/tasks")).toBe("tasks");
+		expect(commandOf("/newer")).toBeUndefined();
+		expect(commandArgument(" /new@iris_bot Goa trip ")).toBe("Goa trip");
+		expect(commandArgument("/switch")).toBe("");
 	});
 	it("takes the text parts of an assistant message", () => {
 		expect(answerText([{ role: "assistant", content: [{ type: "text", text: "Hi " }, { type: "toolCall" }, { type: "text", text: "there" }] }])).toBe("Hi there");
@@ -258,12 +262,14 @@ describe("delivery after an eviction", () => {
 
 describe("commands", () => {
 	it("runs the matching Pi call, then says so", async () => {
-		const ops = { reset: vi.fn(async () => {}), stop: vi.fn(async () => true), compact: vi.fn(async () => {}) };
+		const ops = { reset: vi.fn(async () => {}), stop: vi.fn(async () => true), compact: vi.fn(async () => {}), new: vi.fn(async () => "Started."), tasks: vi.fn(async () => ""), switch: vi.fn(async () => "") };
 		const notice = vi.fn(async () => true);
 		await runCommand("reset", ops, notice);
 		await runCommand("stop", ops, notice);
 		expect([ops.reset.mock.calls.length, ops.stop.mock.calls.length, ops.compact.mock.calls.length]).toEqual([1, 1, 0]);
 		expect(notice).toHaveBeenCalledTimes(2);
+		await runCommand("new", ops, notice);
+		expect(notice).toHaveBeenLastCalledWith("Started."); // a command without a fixed acknowledgement answers with what it returns
 	});
 });
 
