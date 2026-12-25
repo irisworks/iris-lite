@@ -55,6 +55,18 @@ you do not replace someone else's deploy.
 The [Deploy to Cloudflare button](docs/iris-lite-deploy-button.md) copies
 [`template/`](template/) into your own GitHub repo and deploys it.
 
+> **Free Cloudflare plan:** the browser and run-code tools need the Workers Paid
+> plan. On Free, the first deploy fails until you delete these two lines from
+> `wrangler.jsonc` in the repo the button created, and commit:
+>
+> ```jsonc
+> "browser": { "binding": "BROWSER", "remote": true },
+> "worker_loaders": [{ "binding": "LOADER" }],
+> ```
+>
+> Everything else works; only the browser and run-code tools are unavailable. On
+> the Paid plan, nothing needs to change.
+
 ## Talking to Iris
 
 **Telegram.** Message your bot. It answers only its owner, in private chats,
