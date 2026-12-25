@@ -65,6 +65,12 @@ Check `status.telegram` in order:
   the next message fails the same way. `POST /sessions/:id/reset` starts a fresh context and
   recovers it.
 
+## A new topic did not start a new task
+
+- It was one or two short words, a reply to a message, or sent while a task was still running or waiting for
+  approval. Send `/new` and repeat it.
+- The routing call failed: the Worker log has `task router failed`. It runs on your chat's provider and key.
+
 ## A conversation never answers (not a Telegram problem)
 
 - Check the Worker's logs for the request id in the response's

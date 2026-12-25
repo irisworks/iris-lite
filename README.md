@@ -15,6 +15,7 @@ with one owner.
 
 - **No server** - idle conversations sleep; there is no VM to patch or restart
 - **No model key needed** - runs on Workers AI by default; bring your own Anthropic, OpenAI, Azure AI Foundry, Amazon Bedrock or OpenAI-compatible key with one API call
+- **Tasks** - one chat holds several tasks, each with its own context; a new topic starts a new one, and `/tasks` and `/switch` move between them
 - **Memory and files** - global, per-user and per-chat notes, plus a workspace for each conversation
 - **Real tools** - web search and fetch, a browser, JavaScript in a locked-down Worker, GitHub, email, transcription, remote MCP servers, and an optional Linux shell
 - **Secrets the model never sees** - encrypted at rest, injected on the server side and masked in replies
@@ -93,6 +94,7 @@ curl -X POST "$URL/sessions/<id>/message" -H "$AUTH" -d '{"text":"what can you d
 |---|---|
 | `GET /setup/status` | What is configured and what is missing. Start here when something fails |
 | `/sessions`, `/sessions/:id/...` | Create, message, stream, read history, stop, reset, upload, delete ([Sessions](docs/iris-lite-sessions.md)) |
+| `/sessions/:id/tasks`, `/sessions/:id/tasks/:n/switch` | List, start and switch a conversation's tasks |
 | `PUT /config/model` | Change provider, model or key without a redeploy |
 | `/secrets`, `/secrets/:name` | Manage encrypted secrets |
 | `/mcp/servers`, `/mcp/servers/:name` | Connect remote MCP servers |
@@ -173,7 +175,7 @@ Full list: [Configuration reference](docs/iris-lite-configuration.md).
 ```
 Telegram ─┐
           ├─> Worker (auth, routes) ─┬─> IrisChannel     one per conversation:
-HTTP API ─┘                          │                   agent loop, transcript,
+HTTP API ─┘                          │                   agent loop, task transcripts,
                                      │                   chat memory, files
                                      └─> IrisWorkspace   exactly one: sessions,
                                                          settings, secrets, global
@@ -187,6 +189,7 @@ to the endpoint for Azure, Bedrock and custom providers.
 
 - Files: 25 MB each, 100 MB per conversation
 - Memory: 8 KB per layer
+- Tasks: a message sent during a run joins that run and is not sorted into another task; old tasks cannot be deleted or archived
 - Schedules: 100 events per conversation; the agent can repeat at most every 5 minutes
 - MCP: no stdio servers
 - Skills: only the bundled ones; no user-added skills

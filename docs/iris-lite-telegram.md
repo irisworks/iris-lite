@@ -38,19 +38,23 @@ a long quiet may take a moment longer. The conversation sends its own reply, so 
   with a delay; any other error is logged and dropped. Delivery is at-least-once: after a crash an answer
   can arrive twice, but is not lost. If the model's final message has no text (for example it ended on a
   tool call), the chat gets "I could not finish that. Please try again." instead of silence, and the Worker
-  log gets a line `telegram answer <n> had no text (stopReason=... parts=...)`. A run that fails
-  outright (the model errors) still sends nothing; see [Troubleshooting](iris-lite-troubleshooting).
+  log gets a line `telegram answer <n> had no text (stopReason=... parts=...)`. If a run fails
+  outright (the model errors), the chat is told it could not get an answer; see [Troubleshooting](iris-lite-troubleshooting).
+- **Tasks.** One chat holds several tasks. Each has its own history, and the model sees only the active task's.
+  Memory, files, secrets and schedules are shared by all of them, and the model is not told what other tasks
+  exist: ask with `/tasks`. A chat from before tasks keeps its history as task 1.
 - **Automatic tasks.** Before a message to an idle chat is run, a short call on the chat's own provider and key
   (`claude-haiku-5-5` on Anthropic, the chat model otherwise) is shown the task list and the current task's last messages,
   and may move the message to another task or a new one. The chat is told, and `/back` returns to the
   previous task, stopping what the message started; send it again to run it there. It works until the next message. Replies to a message, messages of one or two
-  short words, and the first message after `/new`, `/switch` or `/back` are not moved. If the model fails
-  or takes over 5 seconds, the message stays on the current task.
+  short words, and the first message after `/new`, `/switch` or `/back` are not moved. Nothing is moved while
+  any task has a run or a command approval waiting: the message joins the active task, so send `/new` first to
+  start something else meanwhile. If the model fails or takes over 5 seconds, the message stays on the current task.
   A task you have not named gets a short name from the same model, so `/tasks` is readable.
 - **Commands.** `/new [title]` starts a task with a clean context, `/tasks` lists the chat's tasks and
   `/switch <number>` goes back to one. `/back` undoes an automatic switch. `/reset` starts the current task over, `/compact` summarises its
   history and `/stop` stops all running work. An answer from a task you have since left starts with `[task <number>]`; a reply to it still
-  goes to the active task, so `/switch` first. A list too long for one message leaves out the oldest tasks. The model never sees them. A message sent while the agent is working joins
+  goes to the active task, so `/switch` first. A list too long for one message leaves out the oldest tasks. The model never sees the commands themselves. A message sent while the agent is working joins
   that work after its current tool step.
 - **Files.** A document, photo (the largest size), voice note, audio or video is downloaded by the
   conversation itself and saved under `/workspace/attachments`, with the same names and size limits

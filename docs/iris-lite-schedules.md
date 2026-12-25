@@ -15,7 +15,8 @@ is always set to the earliest due event. They have core's three types:
   `0 9 * * 1-5` in `Asia/Kolkata`). Clock changes are followed, so 09:00 stays 09:00.
 
 A fired event arrives in its conversation as a message, `[EVENT:<id>:<type>:<info>] <text>`,
-as it does in the self-hosted runtime. The same event is never delivered twice, even if the
+as it does in the self-hosted runtime. An event the agent scheduled runs in the task that
+scheduled it; one from `POST /event` runs in the first task. The same event is never delivered twice, even if the
 alarm is retried. If the Worker was down when an event was due, a one-shot fires late and a
 periodic event fires once, then waits for its next future tick.
 
