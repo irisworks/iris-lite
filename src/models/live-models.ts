@@ -1,3 +1,4 @@
+import { ANTHROPIC_ROUTER_MODEL } from "../agent/task-router";
 import { isPublicHost } from "../http/public-host";
 import { createAI } from "agents/models/pi-ai";
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
@@ -100,11 +101,11 @@ const NO_OP_AUTH = {
  * "How BYOK actually gets sent" - confirmed against the live test account to genuinely
  * reach the upstream provider).
  */
-function gatewayProvider(id: string, model: Model<string>, ai: ReturnType<typeof createAI>, headers: Record<string, string>): Provider {
+function gatewayProvider(id: string, list: Model<string>[], ai: ReturnType<typeof createAI>, headers: Record<string, string>): Provider {
 	return createProvider({
 		id,
 		auth: NO_OP_AUTH,
-		models: [model],
+		models: list,
 		api: {
 			stream: (m, context, options) => ai.stream(m, context, { ...options, headers: { ...headers, ...options?.headers } }),
 			streamSimple: (m, context, options) => ai.streamSimple(m, context, { ...options, headers: { ...headers, ...options?.headers } }),
@@ -254,6 +255,7 @@ export function liveModels(
 	const ai = createAI({ binding: env.AI });
 	const headers = provider === "anthropic" ? anthropicAuthHeaders(apiKey) : openaiAuthHeaders(apiKey);
 	const models = createModels();
-	models.setProvider(gatewayProvider(provider, catalogModel, ai, headers));
+	const router = catalog.getModels().find((m) => m.id === ANTHROPIC_ROUTER_MODEL && m.id !== catalogModel.id);
+	models.setProvider(gatewayProvider(provider, router ? [catalogModel, router] : [catalogModel], ai, headers));
 	return { models, model: { provider, id: catalogModel.id }, source, selectedProvider: provider };
 }

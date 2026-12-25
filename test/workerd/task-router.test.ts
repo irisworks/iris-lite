@@ -6,6 +6,12 @@ import { createHarness, type Harness } from "./harness";
 
 type Channel = { receiveTelegram(text: string, operationId: string): Promise<void>; getHistory(): Promise<unknown[]> };
 
+/** A streamed chat completion with `content` as the whole answer. */
+const completion = (content: string) => {
+	const chunk = (choice: object) => `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", created: 0, model: "fake", choices: [{ index: 0, ...choice }] })}\n\n`;
+	return new Response(`${chunk({ delta: { role: "assistant", content } })}${chunk({ delta: {}, finish_reason: "stop" })}data: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
+};
+
 describe("task router", () => {
 	let harness: Harness;
 	afterEach(() => harness?.dispose());
@@ -13,19 +19,20 @@ describe("task router", () => {
 	/** A private chat whose router answers `route.answer`. */
 	async function open() {
 		const sent: string[] = [];
-		const route = { answer: "current" as string | undefined, asked: 0, delay: 0 };
+		const route = { answer: "current" as string | undefined, asked: 0, delay: 0, title: "no name" };
 		harness = await createHarness({
-			fakeAi: true,
-			bindings: { TELEGRAM_BOT_TOKEN: "bot-token" },
+			// One OpenAI-compatible endpoint serves the chat model and the router, so both go through the real provider.
+			bindings: { TELEGRAM_BOT_TOKEN: "bot-token", IRIS_MODEL_PROVIDER: "custom", IRIS_MODEL_BASE_URL: "https://ai.example.com/v1", IRIS_MODEL: "fake", IRIS_MODEL_API_KEY: "key" },
 			outboundService: async (request) => {
-				if (request.url === "https://ai.test/run") {
+				const body = JSON.parse(await request.text());
+				if (request.url.startsWith("https://ai.example.com/")) {
+					if (JSON.stringify(body.messages[0]).includes("Name the task")) return completion(route.title);
+					if (!JSON.stringify(body.messages[0]).includes("You sort a chat message")) return completion("Hello from the fake model.");
 					route.asked++;
 					await new Promise((resolve) => setTimeout(resolve, route.delay));
-					if (route.answer === undefined) return new Response("broken", { status: 500 });
-					return new Response(JSON.stringify({ response: route.answer }));
+					return route.answer === undefined ? new Response("broken", { status: 400 }) : completion(route.answer);
 				}
-				const { text } = JSON.parse(await request.text()) as { text?: string };
-				if (text) sent.push(text);
+				if (body.text) sent.push(body.text);
 				return new Response(JSON.stringify({ ok: true, result: { message_id: 1 } }));
 			},
 		});
@@ -66,6 +73,13 @@ describe("task router", () => {
 		expect(sent.at(-1)).toContain("2. Tax return (current)");
 		await say("/back");
 		expect(sent.at(-1)).toBe("There is no automatic switch to undo.");
+	});
+
+	it("names an unnamed task from its first real message", async () => {
+		const { sent, route, say, ask } = await open();
+		route.title = 'title: "Swiggy login."';
+		await ask("open Swiggy and attempt to log in");
+		await expect.poll(async () => (await say("/tasks"), sent.at(-1))).toContain("1. Swiggy login (current)");
 	});
 
 	it("does not let /new overtake a message still being routed", async () => {

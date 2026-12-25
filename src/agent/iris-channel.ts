@@ -24,7 +24,7 @@ import type { IrisExtensionOptions } from "./iris-extension";
 import { applyWrite, memoryUserId, type MemoryScope } from "./memory";
 import { traceTurn } from "../observability/turn-trace";
 import { Tasks, type TaskInfo } from "./tasks";
-import { parseDecision, ROUTER_MODEL, routerPrompt, shouldRoute } from "./task-router";
+import { ANTHROPIC_ROUTER_MODEL, parseDecision, parseTitle, routerPrompt, shouldRoute, titlePrompt } from "./task-router";
 import { irisRegistry } from "./iris-registry";
 import {
 	liveModels,
@@ -91,6 +91,8 @@ export class IrisChannel extends DurableObject<Env> {
 	}
 
 	readonly #models = liveModels(this.env);
+	/** The `PUT /config/model` choice, once read; unset means the deploy-time model. */
+	#chatModel: { provider: string; id: string } | undefined;
 
 	readonly #tasks = new Tasks(this.ctx.storage.sql);
 
@@ -128,6 +130,7 @@ export class IrisChannel extends DurableObject<Env> {
 		// follow this override, not the deploy-time snapshot `liveModels(this.env)` took at construction.
 		this.#models.selectedProvider = override.selectedProvider;
 		const { provider: providerId, id } = override.model;
+		this.#chatModel = override.model;
 		const applied = `${providerId}/${id}`;
 		if (this.#appliedModel.get(task) === applied) return;
 		await this.harness.session(task).setModel({ provider: providerId, id });
@@ -144,8 +147,24 @@ export class IrisChannel extends DurableObject<Env> {
 		const id = this.#taskFor(options.operationId, task);
 		await this.#applyModelOverride(id);
 		const receipt = await this.harness.session(id).submit(input, options);
-		if (!options.entry && options.onAbort !== "keep") this.#tasks.note(id, input); // only what a person sent
+		// Only what a person sent.
+		if (!options.entry && options.onAbort !== "keep") {
+			this.#tasks.note(id, input);
+			if (this.#tasks.untitled(id) && shouldRoute(input)) this.ctx.waitUntil(this.#nameTask(id, input));
+		}
 		return receipt;
+	}
+
+	async #nameTask(id: string, input: string): Promise<void> {
+		try {
+			await this.#loadSecrets();
+			// Masked before the prompt clips it.
+			const { system, content } = titlePrompt(redactKnownSecrets(input));
+			const title = parseTitle(await this.#askRouter(id, system, content));
+			if (title) this.#tasks.name(id, title);
+		} catch (error) {
+			console.error("could not name the task", error);
+		}
 	}
 
 	/** Starts a new task and makes it the active one. */
@@ -197,18 +216,12 @@ export class IrisChannel extends DurableObject<Env> {
 			await this.#loadSecrets();
 			// Masked before the prompt clips anything: a secret cut in half would not be recognised.
 			const hide = redactKnownSecrets;
-			const messages = routerPrompt(
+			const [system, user] = routerPrompt(
 				tasks.map((task) => ({ ...task, title: hide(task.title), summary: hide(task.summary) })),
 				recent.map((m) => ({ ...m, text: hide(m.text) })),
 				hide(text),
 			);
-			const answer = (await Promise.race([
-				this.env.AI.run(ROUTER_MODEL, { messages, max_tokens: 20, temperature: 0 }),
-				scheduler.wait(ROUTER_TIMEOUT_MS).then(() => {
-					throw new Error("the task router timed out");
-				}),
-			])) as { response?: unknown };
-			const decision = parseDecision(answer.response, tasks);
+			const decision = parseDecision(await this.#askRouter(current, system.content, user.content), tasks);
 			// /new or /switch may have arrived while the model was thinking: that choice wins.
 			if (decision.kind === "current" || this.#tasks.active() !== current || this.ctx.storage.kv.get(TASK_PINNED_KEY)) return;
 			const from = tasks.find((task) => task.active)!.n;
@@ -224,6 +237,24 @@ export class IrisChannel extends DurableObject<Env> {
 		} catch (error) {
 			console.error("task router failed; staying on the current task", error);
 		}
+	}
+
+	/** One short model call on the chat's own provider and key. Throws if it fails or takes too long. */
+	async #askRouter(task: string, systemPrompt: string, content: string): Promise<string> {
+		await this.#applyModelOverride(task);
+		const chat = this.#chatModel ?? this.#models.model;
+		const { models } = this.#models;
+		const model = (chat.provider === "anthropic" && models.getModel(chat.provider, ANTHROPIC_ROUTER_MODEL)) || models.getModel(chat.provider, chat.id);
+		if (!model) throw new Error(`no router model for ${chat.provider}`);
+		const answer = await Promise.race([
+			// Room for a reasoning model to think before its one line.
+			models.completeSimple(model, { systemPrompt, messages: [{ role: "user", content, timestamp: Date.now() }] }, { maxTokens: 1_000 }),
+			scheduler.wait(ROUTER_TIMEOUT_MS).then(() => {
+				throw new Error("the task router timed out");
+			}),
+		]);
+		if (answer.stopReason === "error") throw new Error(answer.errorMessage);
+		return answer.content.map((part) => (part.type === "text" ? part.text : "")).join("");
 	}
 
 	/** `/back`: returns to the task the router switched from. */

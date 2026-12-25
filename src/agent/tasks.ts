@@ -61,6 +61,15 @@ export class Tasks {
 		return rows.map((row) => ({ ...row, active: row.id === active })).sort((a, b) => a.n - b.n);
 	}
 
+	untitled(id: string): boolean {
+		return this.sql.exec("SELECT 1 FROM iris_tasks WHERE id = ? AND title = ''", id).toArray().length > 0;
+	}
+
+	/** Names a task nobody has named. */
+	name(id: string, title: string): void {
+		this.sql.exec("UPDATE iris_tasks SET title = ? WHERE id = ? AND title = ''", title, id);
+	}
+
 	/** Keeps the task's latest message, which tells the router what an untitled task is about. */
 	note(id: string, text: string): void {
 		this.sql.exec("UPDATE iris_tasks SET summary = ? WHERE id = ?", text.slice(0, 2000), id);

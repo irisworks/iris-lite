@@ -40,12 +40,13 @@ a long quiet may take a moment longer. The conversation sends its own reply, so 
   tool call), the chat gets "I could not finish that. Please try again." instead of silence, and the Worker
   log gets a line `telegram answer <n> had no text (stopReason=... parts=...)`. A run that fails
   outright (the model errors) still sends nothing; see [Troubleshooting](iris-lite-troubleshooting).
-- **Automatic tasks.** Before a message to an idle chat is run, a small model on Workers AI (even when
-  the chat model is from another provider) is shown the task list and the current task's last messages,
+- **Automatic tasks.** Before a message to an idle chat is run, a short call on the chat's own provider and key
+  (`claude-haiku-5-5` on Anthropic, the chat model otherwise) is shown the task list and the current task's last messages,
   and may move the message to another task or a new one. The chat is told, and `/back` returns to the
   previous task, stopping what the message started; send it again to run it there. It works until the next message. Replies to a message, messages of one or two
   short words, and the first message after `/new`, `/switch` or `/back` are not moved. If the model fails
   or takes over 5 seconds, the message stays on the current task.
+  A task you have not named gets a short name from the same model, so `/tasks` is readable.
 - **Commands.** `/new [title]` starts a task with a clean context, `/tasks` lists the chat's tasks and
   `/switch <number>` goes back to one. `/back` undoes an automatic switch. `/reset` starts the current task over, `/compact` summarises its
   history and `/stop` stops all running work. An answer from a task you have since left starts with `[task <number>]`; a reply to it still
