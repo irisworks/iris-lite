@@ -28,7 +28,9 @@ covers the button.
    - `IRIS_MODEL_API_KEY` - your key for whichever provider you chose above.
      Picked `workers-ai`? It's not used - type anything, the form still asks.
 4. **Deploy.** Cloudflare builds and deploys the Worker, with its Durable
-   Objects and migrations already wired up - nothing else to configure.
+   Objects and migrations already wired up - nothing else to configure. On a
+   Cloudflare Free account the browser and run-code tools are left out
+   automatically, because they need the Workers Paid plan; the build log says so.
 5. **Claim the bot.** Open `https://<your-worker>.workers.dev/setup` in a
    browser, paste the `IRIS_API_TOKEN` you generated in step 3, and click
    **Claim**. The page shows a `t.me` link - open it in Telegram and send any

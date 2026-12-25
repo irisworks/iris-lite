@@ -57,16 +57,11 @@ The [Deploy to Cloudflare button](docs/iris-lite-deploy-button.md) copies
 [`template/`](template/) into your own GitHub repo and deploys it.
 
 > **Free Cloudflare plan:** the browser and run-code tools need the Workers Paid
-> plan. On Free, the first deploy fails until you delete these two lines from
-> `wrangler.jsonc` in the repo the button created, and commit:
->
-> ```jsonc
-> "browser": { "binding": "BROWSER", "remote": true },
-> "worker_loaders": [{ "binding": "LOADER" }],
-> ```
->
-> Everything else works; only the browser and run-code tools are unavailable. On
-> the Paid plan, nothing needs to change.
+> plan. The button's deploy step notices when Cloudflare refuses them and deploys
+> again without those two tools, so a Free account still ends up with a working
+> Iris. Everything else works. Upgrade to Workers Paid and redeploy (push any
+> change to the repo the button created) to get the browser and run-code tools.
+> On the Paid plan, nothing changes.
 
 ## Talking to Iris
 
