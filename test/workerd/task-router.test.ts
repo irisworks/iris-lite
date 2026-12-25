@@ -91,7 +91,8 @@ describe("task router", () => {
 		await say("/new");
 		await message;
 		await say("/tasks");
-		expect(sent.at(-1)).toContain("2. Untitled (current)");
+		// Not the last message: the first task's answer can arrive after the list.
+		expect(sent).toContainEqual(expect.stringContaining("2. Untitled (current)"));
 		expect(await channel.getHistory()).toEqual([]); // the new task
 	});
 
