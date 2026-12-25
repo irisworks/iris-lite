@@ -4,7 +4,7 @@ name: Docs Guard
 # Escape hatches (maintainer-applied labels): docs-not-needed, changelog-not-needed.
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled, unlabeled]
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
 
 permissions:
   contents: read
@@ -23,11 +23,11 @@ jobs:
           SKIP_CHANGELOG: ${{ contains(github.event.pull_request.labels.*.name, 'changelog-not-needed') }}
           BASE_REF: ${{ github.base_ref }}
         run: |
-          CHANGED="$(git diff --name-only "origin/$BASE_REF"...HEAD)"
+          CHANGED="$(git diff --no-renames --name-only "origin/$BASE_REF"...HEAD)"
           echo "Changed files:"
           echo "$CHANGED"
 
-          # template/package.json is left out so Dependabot bumps do not trip the guard.
+          # package.json files are left out on purpose, so Dependabot bumps do not trip the guard.
           if ! echo "$CHANGED" | grep -qE '^(src/|scripts/|template/(src/|container/|wrangler)|wrangler)'; then
             echo "No behavior-relevant paths changed - guard passes."
             exit 0
