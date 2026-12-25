@@ -24,7 +24,7 @@ import type { IrisExtensionOptions } from "./iris-extension";
 import { applyWrite, memoryUserId, type MemoryScope } from "./memory";
 import { traceTurn } from "../observability/turn-trace";
 import { Tasks, type TaskInfo } from "./tasks";
-import { ANTHROPIC_ROUTER_MODEL, parseDecision, routerPrompt, shouldRoute } from "./task-router";
+import { ANTHROPIC_ROUTER_MODEL, parseDecision, parseTitle, routerPrompt, shouldRoute, titlePrompt } from "./task-router";
 import { irisRegistry } from "./iris-registry";
 import {
 	liveModels,
@@ -147,8 +147,24 @@ export class IrisChannel extends DurableObject<Env> {
 		const id = this.#taskFor(options.operationId, task);
 		await this.#applyModelOverride(id);
 		const receipt = await this.harness.session(id).submit(input, options);
-		if (!options.entry && options.onAbort !== "keep") this.#tasks.note(id, input); // only what a person sent
+		// Only what a person sent.
+		if (!options.entry && options.onAbort !== "keep") {
+			this.#tasks.note(id, input);
+			if (this.#tasks.untitled(id) && shouldRoute(input)) this.ctx.waitUntil(this.#nameTask(id, input));
+		}
 		return receipt;
+	}
+
+	async #nameTask(id: string, input: string): Promise<void> {
+		try {
+			await this.#loadSecrets();
+			// Masked before the prompt clips it.
+			const { system, content } = titlePrompt(redactKnownSecrets(input));
+			const title = parseTitle(await this.#askRouter(id, system, content));
+			if (title) this.#tasks.name(id, title);
+		} catch (error) {
+			console.error("could not name the task", error);
+		}
 	}
 
 	/** Starts a new task and makes it the active one. */

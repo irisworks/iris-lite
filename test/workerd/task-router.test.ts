@@ -19,13 +19,14 @@ describe("task router", () => {
 	/** A private chat whose router answers `route.answer`. */
 	async function open() {
 		const sent: string[] = [];
-		const route = { answer: "current" as string | undefined, asked: 0, delay: 0 };
+		const route = { answer: "current" as string | undefined, asked: 0, delay: 0, title: "no name" };
 		harness = await createHarness({
 			// One OpenAI-compatible endpoint serves the chat model and the router, so both go through the real provider.
 			bindings: { TELEGRAM_BOT_TOKEN: "bot-token", IRIS_MODEL_PROVIDER: "custom", IRIS_MODEL_BASE_URL: "https://ai.example.com/v1", IRIS_MODEL: "fake", IRIS_MODEL_API_KEY: "key" },
 			outboundService: async (request) => {
 				const body = JSON.parse(await request.text());
 				if (request.url.startsWith("https://ai.example.com/")) {
+					if (JSON.stringify(body.messages[0]).includes("Name the task")) return completion(route.title);
 					if (!JSON.stringify(body.messages[0]).includes("You sort a chat message")) return completion("Hello from the fake model.");
 					route.asked++;
 					await new Promise((resolve) => setTimeout(resolve, route.delay));
@@ -72,6 +73,13 @@ describe("task router", () => {
 		expect(sent.at(-1)).toContain("2. Tax return (current)");
 		await say("/back");
 		expect(sent.at(-1)).toBe("There is no automatic switch to undo.");
+	});
+
+	it("names an unnamed task from its first real message", async () => {
+		const { sent, route, say, ask } = await open();
+		route.title = 'title: "Swiggy login."';
+		await ask("open Swiggy and attempt to log in");
+		await expect.poll(async () => (await say("/tasks"), sent.at(-1))).toContain("1. Swiggy login (current)");
 	});
 
 	it("does not let /new overtake a message still being routed", async () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseDecision, routerPrompt, shouldRoute } from "../../src/agent/task-router";
+import { parseDecision, parseTitle, routerPrompt, shouldRoute } from "../../src/agent/task-router";
 import { EXAMPLES } from "./task-router-examples";
 
 const tasks = EXAMPLES[0].tasks; // task 1 is current
@@ -40,5 +40,12 @@ describe("routerPrompt", () => {
 		expect(user.content).toContain("3. untitled - last: The nginx config");
 		expect(user.content).toContain("user: Find me flights");
 		expect(user.content.split("New message: ")[1]).toHaveLength(300);
+	});
+});
+
+describe("parseTitle", () => {
+	it("takes only an answer in the asked form", () => {
+		expect(parseTitle("title: Uber homepage.")).toBe("Uber homepage");
+		expect(parseTitle("Hello, how can I help?")).toBe("");
 	});
 });
