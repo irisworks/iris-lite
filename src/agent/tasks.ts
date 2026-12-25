@@ -1,5 +1,7 @@
 import type { SqlStorage } from "../secrets/secret-store";
 
+import type { RouterTask } from "./task-router";
+
 /** pi's root session. A chat that predates tasks keeps its transcript there, as task 1. */
 const FIRST_TASK = "1";
 
@@ -49,6 +51,25 @@ export class Tasks {
 		this.sql.exec("INSERT OR IGNORE INTO iris_tasks (id, title) VALUES (?, ?)", id, title);
 		// One past the newest, so two switches within the same millisecond still order.
 		this.sql.exec("UPDATE iris_tasks SET last_used = MAX(?, (SELECT MAX(last_used) + 1 FROM iris_tasks)) WHERE id = ?", Date.now(), id);
+	}
+
+	/** What the router chooses from: the most recently used tasks, in number order. */
+	index(): (RouterTask & { id: string })[] {
+		const active = this.active();
+		// shortcut: only the 20 last used are offered, until old tasks can be archived.
+		const rows = this.sql.exec("SELECT rowid AS n, id, title, summary FROM iris_tasks ORDER BY last_used DESC LIMIT 20").toArray() as Omit<RouterTask & { id: string }, "active">[];
+		return rows.map((row) => ({ ...row, active: row.id === active })).sort((a, b) => a.n - b.n);
+	}
+
+	/** Keeps the task's latest message, which tells the router what an untitled task is about. */
+	note(id: string, text: string): void {
+		this.sql.exec("UPDATE iris_tasks SET summary = ? WHERE id = ?", text.slice(0, 2000), id);
+	}
+
+	/** The number of the task `key` was linked to; undefined when it never was. */
+	linked(key: string): number | undefined {
+		const row = this.sql.exec("SELECT t.rowid AS n FROM iris_task_links l JOIN iris_tasks t ON t.id = l.task_id WHERE l.key = ?", key).toArray()[0] as { n: number } | undefined;
+		return row?.n;
 	}
 
 	/** The task `key` was linked to; the first task for anything never linked (it predates tasks). */

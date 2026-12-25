@@ -262,7 +262,7 @@ describe("delivery after an eviction", () => {
 
 describe("commands", () => {
 	it("runs the matching Pi call, then says so", async () => {
-		const ops = { reset: vi.fn(async () => {}), stop: vi.fn(async () => true), compact: vi.fn(async () => {}), new: vi.fn(async () => "Started."), tasks: vi.fn(async () => ""), switch: vi.fn(async () => "") };
+		const ops = { reset: vi.fn(async () => {}), stop: vi.fn(async () => true), compact: vi.fn(async () => {}), new: vi.fn(async () => "Started."), tasks: vi.fn(async () => ""), switch: vi.fn(async () => ""), back: vi.fn(async () => "") };
 		const notice = vi.fn(async () => true);
 		await runCommand("reset", ops, notice);
 		await runCommand("stop", ops, notice);

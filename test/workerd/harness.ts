@@ -74,6 +74,8 @@ export interface HarnessOptions {
 	bindings?: Record<string, string>;
 	/** Answers the Worker's own outbound requests, in place of the network. */
 	outboundService?: (request: { url: string; text(): Promise<string> }) => Promise<any>;
+	/** Sends the Worker's `env.AI.run` calls to outboundService, as `https://ai.test/run` with `{ model, input }`. */
+	fakeAi?: boolean;
 	/** Rebuilds the Worker bundle fresh instead of reusing the cached one - simulateRedeploy's own flag. */
 	freshBuild?: boolean;
 }
@@ -88,7 +90,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
 		IRIS_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
 		...options.bindings,
 	};
-	const mf = new Miniflare({
+	const worker = {
 		modules: [{ type: "ESModule", path: "index.mjs", contents: script }],
 		compatibilityDate: "2026-08-06", // newest date this Miniflare's bundled workerd binary supports
 		compatibilityFlags: ["nodejs_compat"],
@@ -101,10 +103,26 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
 		// and nothing in this suite calls web_fetch/web_search) - just needs to exist, since
 		// AI is a required Env field and the webFetchTool/webSearchTool options eagerly
 		// validate that a binding or source was given.
-		ai: { binding: "AI" },
 		bindings,
 		...(options.outboundService ? { outboundService: options.outboundService } : {}),
-	});
+	};
+	const fakeAi = `import { WorkerEntrypoint } from "cloudflare:workers";
+		export default class extends WorkerEntrypoint {
+			async run(model, input) {
+				return (await fetch("https://ai.test/run", { method: "POST", body: JSON.stringify({ model, input }) })).json();
+			}
+		}`;
+	const mf = new Miniflare(
+		options.fakeAi
+			? {
+					durableObjectsPersist: persistPath,
+					workers: [
+						{ ...worker, name: "iris", serviceBindings: { AI: "ai" } },
+						{ name: "ai", modules: true, script: fakeAi, compatibilityDate: worker.compatibilityDate, outboundService: options.outboundService },
+					],
+				}
+			: { ...worker, ai: { binding: "AI" } },
+	);
 
 	function callRoute(path: string, init: RequestInit = {}): Promise<Response> {
 		const headers = new Headers(init.headers);

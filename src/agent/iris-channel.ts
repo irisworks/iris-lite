@@ -24,6 +24,7 @@ import type { IrisExtensionOptions } from "./iris-extension";
 import { applyWrite, memoryUserId, type MemoryScope } from "./memory";
 import { traceTurn } from "../observability/turn-trace";
 import { Tasks, type TaskInfo } from "./tasks";
+import { parseDecision, ROUTER_MODEL, routerPrompt, shouldRoute } from "./task-router";
 import { irisRegistry } from "./iris-registry";
 import {
 	liveModels,
@@ -51,6 +52,11 @@ const SANDBOX_IDLE_UNTIL_KEY = "sandbox_idle_until";
 const RUN_WATCHDOG_UNTIL_KEY = "run_watchdog_until";
 const RUN_WATCHDOG_MS = 90_000;
 const MAX_TASK_TITLE = 80;
+const ROUTER_TIMEOUT_MS = 5_000;
+/** Set when the user picked the task, so the router leaves their next message there. */
+const TASK_PINNED_KEY = "task_pinned";
+/** The task number `/back` returns to after the router switched. */
+const TASK_BACK_KEY = "task_back";
 const BROWSER_IDLE_UNTIL_KEY = "browser_idle_until";
 const BROWSER_CURRENT_KEY = "browser_current";
 const BROWSER_SESSION_KEY = "browser_use_session";
@@ -137,15 +143,99 @@ export class IrisChannel extends DurableObject<Env> {
 	async #submit(input: string, options: PiSubmitOptions & { operationId: string }, task?: string) {
 		const id = this.#taskFor(options.operationId, task);
 		await this.#applyModelOverride(id);
-		return this.harness.session(id).submit(input, options);
+		const receipt = await this.harness.session(id).submit(input, options);
+		if (!options.entry && options.onAbort !== "keep") this.#tasks.note(id, input); // only what a person sent
+		return receipt;
 	}
 
 	/** Starts a new task and makes it the active one. */
 	async newTask(title = ""): Promise<TaskInfo> {
+		await this.#inbox; // a message still being routed was sent first
+		const task = await this.#createTask(title);
+		this.#pin();
+		return task;
+	}
+
+	async #createTask(title: string): Promise<TaskInfo> {
 		const { id } = await this.harness.sessions.create();
 		// Stored whole: cutting it first could split a secret, which then would not be masked.
 		this.#tasks.use(id, title);
 		return (await this.listTasks()).find((task) => task.active)!;
+	}
+
+	#pin(): void {
+		this.ctx.storage.kv.put(TASK_PINNED_KEY, true);
+		this.ctx.storage.kv.delete(TASK_BACK_KEY);
+	}
+
+	#inbox: Promise<unknown> = Promise.resolve();
+
+	/** One message at a time, so a follow-up cannot overtake the message still being routed. */
+	#inTurn<T>(run: () => Promise<T>): Promise<T> {
+		const next = this.#inbox.then(run);
+		this.#inbox = next.catch(() => {});
+		return next;
+	}
+
+	/**
+	 * Before an idle chat's message is submitted, lets a small model move it to another task. Any failure or a slow
+	 * answer leaves it on the current one. Returns what changed, for the caller to announce.
+	 */
+	async #route(text: string, operationId: string): Promise<{ from: number; to: number; title: string; created: boolean } | undefined> {
+		if (this.#tasks.linked(`op:${operationId}`) !== undefined) return; // a retry stays where it first went
+		this.ctx.storage.kv.delete(TASK_BACK_KEY); // /back undoes only the latest message's switch
+		const pinned = this.ctx.storage.kv.get(TASK_PINNED_KEY);
+		this.ctx.storage.kv.delete(TASK_PINNED_KEY);
+		if (pinned || !shouldRoute(text)) return;
+		try {
+			// A message during a run steers it, and one beside a pending approval belongs to that run.
+			if (this.#approvals.hasPending() || (await this.harness.pending()).length) return;
+			const current = this.#tasks.active();
+			const recent = toHistory(await this.harness.session(current).messages()).slice(-6);
+			if (!recent.length) return; // an empty task takes whatever comes
+			const tasks = this.#tasks.index();
+			await this.#loadSecrets();
+			// Masked before the prompt clips anything: a secret cut in half would not be recognised.
+			const hide = redactKnownSecrets;
+			const messages = routerPrompt(
+				tasks.map((task) => ({ ...task, title: hide(task.title), summary: hide(task.summary) })),
+				recent.map((m) => ({ ...m, text: hide(m.text) })),
+				hide(text),
+			);
+			const answer = (await Promise.race([
+				this.env.AI.run(ROUTER_MODEL, { messages, max_tokens: 20, temperature: 0 }),
+				scheduler.wait(ROUTER_TIMEOUT_MS).then(() => {
+					throw new Error("the task router timed out");
+				}),
+			])) as { response?: unknown };
+			const decision = parseDecision(answer.response, tasks);
+			// /new or /switch may have arrived while the model was thinking: that choice wins.
+			if (decision.kind === "current" || this.#tasks.active() !== current || this.ctx.storage.kv.get(TASK_PINNED_KEY)) return;
+			const from = tasks.find((task) => task.active)!.n;
+			let to: { n: number; title: string };
+			if (decision.kind === "new") to = await this.#createTask(decision.title);
+			else {
+				const task = tasks.find((t) => t.n === decision.n)!;
+				this.#tasks.switchTo(task.n);
+				to = { n: task.n, title: titleOf(task.title || task.summary) };
+			}
+			this.ctx.storage.kv.put(TASK_BACK_KEY, from);
+			return { from, to: to.n, title: to.title, created: decision.kind === "new" };
+		} catch (error) {
+			console.error("task router failed; staying on the current task", error);
+		}
+	}
+
+	/** `/back`: returns to the task the router switched from. */
+	async #back(): Promise<string> {
+		const n = this.ctx.storage.kv.get<number>(TASK_BACK_KEY);
+		if (n === undefined) return "There is no automatic switch to undo.";
+		// The run the misrouted message started stops: it is about to be sent again.
+		const wrong = this.#tasks.active();
+		await this.harness.session(wrong).abort();
+		this.#approvals.clear(wrong);
+		if (!(await this.switchTask(n))) return "There is no automatic switch to undo.";
+		return `Back to task ${n}. Send your message again to run it here.`;
 	}
 
 	/** This chat's tasks, in number order. */
@@ -155,8 +245,11 @@ export class IrisChannel extends DurableObject<Env> {
 	}
 
 	/** Makes task number `n` the active one; false when there is none. */
-	switchTask(n: number): boolean {
-		return this.#tasks.switchTo(n);
+	async switchTask(n: number): Promise<boolean> {
+		await this.#inbox;
+		const switched = this.#tasks.switchTo(n);
+		if (switched) this.#pin();
+		return switched;
 	}
 
 	async #tasksText(): Promise<string> {
@@ -180,6 +273,7 @@ export class IrisChannel extends DurableObject<Env> {
 		if (stop || this.#approvals.waiting().has(task)) await session.abort();
 		this.#approvals.clear(task);
 		await session.reset(handoff);
+		this.#tasks.note(task, ""); // the router must not go by what was reset away
 	}
 
 	// The conversation's files, in this object's own SQLite, so deleting the object deletes them.
@@ -302,6 +396,7 @@ export class IrisChannel extends DurableObject<Env> {
 		const command = commandOf(text);
 		// A command is answered here and never reaches the model. A retried update (same id) does not run it twice.
 		if (command) {
+			await this.#inbox; // a command does not act ahead of a message still being routed
 			// One marker per update, so a late retry is still a no-op after other commands have run.
 			const done = `tg_command:${operationId}`;
 			// The second read is the single marker from before tasks, for an update redelivered across the upgrade.
@@ -326,8 +421,9 @@ export class IrisChannel extends DurableObject<Env> {
 						return `Started task ${task.n}. /tasks lists them all.`;
 					},
 					tasks: () => this.#tasksText(),
+					back: () => this.#back(),
 					switch: async () =>
-						this.switchTask(Number(argument)) ? `Switched to task ${Number(argument)}.` : `No such task.\n\n${await this.#tasksText()}`,
+						(await this.switchTask(Number(argument))) ? `Switched to task ${Number(argument)}.` : `No such task.\n\n${await this.#tasksText()}`,
 				},
 				async (reply) => {
 					// Marked once it ran (a failed command is retried by Telegram) and before the send, which can outlast the webhook.
@@ -337,8 +433,15 @@ export class IrisChannel extends DurableObject<Env> {
 			);
 			return;
 		}
-		// A message during a run joins it after the current tool round; otherwise it starts one.
-		await this.#submit(text, { operationId, whenBusy: "steer" });
+		await this.#inTurn(async () => {
+			const moved = await this.#route(text, operationId);
+			if (moved) {
+				const where = `task ${moved.to}${moved.title ? ` (${moved.title})` : ""}`;
+				await this.#replies()?.notice(`${moved.created ? "Started" : "Switched to"} ${where}. /back undoes.`);
+			}
+			// A message during a run joins it after the current tool round; otherwise it starts one.
+			await this.#submit(text, { operationId, whenBusy: "steer" });
+		});
 		// onAnswer (replyHook) only fires for a run that answers - a run that fails outright (model_error, no_model,
 		// ...) never reaches it, so without this the chat just stays silent (IRIS-329). Backgrounded: the webhook
 		// response must not wait on the model.
@@ -490,6 +593,7 @@ export class IrisChannel extends DurableObject<Env> {
 
 	/** Aborts the conversation's running agent turns, in every task. */
 	async abort(): Promise<boolean> {
+		await this.#inbox;
 		this.#approvals.clear();
 		await this.#abortAll();
 		return true;
@@ -718,9 +822,12 @@ export class IrisChannel extends DurableObject<Env> {
 	}
 
 	/** Durably submits a prompt; `operationId` (the caller's X-Iris-Request-Id) makes a retry a no-op. */
-	async submitMessage(text: string, operationId: string): Promise<{ accepted: boolean }> {
-		const receipt = await this.#submit(text, { operationId });
-		return { accepted: receipt.accepted };
+	async submitMessage(text: string, operationId: string): Promise<{ accepted: boolean; task: number; switchedFrom?: number }> {
+		return this.#inTurn(async () => {
+			const moved = await this.#route(text, operationId);
+			const receipt = await this.#submit(text, { operationId });
+			return { accepted: receipt.accepted, task: this.#tasks.linked(`op:${operationId}`)!, switchedFrom: moved?.from };
+		});
 	}
 
 	/** Waits up to `timeoutMs` for the operation to settle. The caller (router.ts) turns a thrown abort into a 504 - the run itself keeps going, readable later through getOperation. */
@@ -731,7 +838,11 @@ export class IrisChannel extends DurableObject<Env> {
 	}
 
 	/** A non-blocking peek at one operation, for GET /sessions/:id/operations/:opId. */
-	async getOperation(operationId: string): Promise<OperationStatus> {
+	async getOperation(operationId: string): Promise<OperationStatus & { task?: number }> {
+		return { ...(await this.#peek(operationId)), task: this.#tasks.linked(`op:${operationId}`) };
+	}
+
+	async #peek(operationId: string): Promise<OperationStatus> {
 		const pending = await this.harness.pending();
 		if (pending.some((p) => p.operationId === operationId)) return { status: "pending" };
 		try {
@@ -771,7 +882,8 @@ export class IrisChannel extends DurableObject<Env> {
 	}
 
 	/** Pi reset(): starts the active task's context afresh. Old entries stay stored behind the reset marker; messages() (getHistory) only sees what comes after it. */
-	resetConversation(handoff?: string): Promise<void> {
+	async resetConversation(handoff?: string): Promise<void> {
+		await this.#inbox;
 		return this.#reset(this.#tasks.active(), { handoff });
 	}
 
