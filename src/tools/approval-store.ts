@@ -46,6 +46,9 @@ export class ApprovalStore {
 		sql.exec(
 			"CREATE TABLE IF NOT EXISTS iris_command_approvals (task_id TEXT PRIMARY KEY, signal_key TEXT NOT NULL, expires_at INTEGER NOT NULL, notified INTEGER NOT NULL DEFAULT 0, approval_message_id INTEGER)",
 		);
+		try {
+			sql.exec("ALTER TABLE iris_command_approvals ADD COLUMN session TEXT");
+		} catch {} // already there
 		sql.exec("CREATE TABLE IF NOT EXISTS iris_approval_updates (update_id TEXT PRIMARY KEY, handled_at INTEGER NOT NULL)");
 	}
 
@@ -84,7 +87,7 @@ export class ApprovalStore {
 		if (this.sql.exec("SELECT task_id FROM iris_command_approvals WHERE task_id != ? LIMIT 1", taskId).toArray().length) {
 			throw new Error(`Another ${what} is already waiting for approval in this conversation.`);
 		}
-		this.sql.exec("INSERT OR IGNORE INTO iris_command_approvals (task_id, signal_key, expires_at) VALUES (?, ?, ?)", taskId, request.key, request.expiresAt);
+		this.sql.exec("INSERT OR IGNORE INTO iris_command_approvals (task_id, signal_key, expires_at, session) VALUES (?, ?, ?, ?)", taskId, request.key, request.expiresAt, request.session ?? "1");
 		const row = this.sql.exec("SELECT notified FROM iris_command_approvals WHERE task_id = ?", taskId).toArray()[0] as { notified: number } | undefined;
 		if (row?.notified) return;
 
@@ -105,9 +108,16 @@ export class ApprovalStore {
 		return this.sql.exec("SELECT task_id FROM iris_command_approvals WHERE expires_at > ? LIMIT 1", Date.now()).toArray().length > 0;
 	}
 
-	/** A stopped or reset conversation has nothing left to approve; a leftover row would refuse the next request. */
-	clear(): void {
-		this.sql.exec("DELETE FROM iris_command_approvals");
+	/** The sessions whose run is waiting on the owner. A row from before tasks belongs to the first one. */
+	waiting(): Set<string> {
+		const rows = this.sql.exec("SELECT session FROM iris_command_approvals WHERE expires_at > ?", Date.now()).toArray() as { session: string | null }[];
+		return new Set(rows.map((row) => row.session ?? "1"));
+	}
+
+	/** A stopped or reset run has nothing left to approve; a leftover row would refuse the next request. */
+	clear(session?: string): void {
+		if (session === undefined) this.sql.exec("DELETE FROM iris_command_approvals");
+		else this.sql.exec("DELETE FROM iris_command_approvals WHERE COALESCE(session, '1') = ?", session);
 	}
 
 	close(taskId: string): void {

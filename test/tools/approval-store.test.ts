@@ -67,6 +67,16 @@ describe("ApprovalStore.request", () => {
 		await expect(shell.store.request(request("t5"), shell.delivery())).rejects.toThrow("Another command is already waiting");
 	});
 
+	it("knows which session is waiting, and clears only that session's request", async () => {
+		const t = setup();
+		await t.store.request({ ...request("t1"), session: "7" }, t.delivery());
+		expect([...t.store.waiting()]).toEqual(["7"]);
+		t.store.clear("1");
+		expect(t.store.hasPending()).toBe(true);
+		t.store.clear("7");
+		expect(t.store.hasPending()).toBe(false);
+	});
+
 	it("reports a pending approval until it is closed or expires, so the run watchdog leaves that run alone", async () => {
 		const t = setup();
 		expect(t.store.hasPending()).toBe(false);

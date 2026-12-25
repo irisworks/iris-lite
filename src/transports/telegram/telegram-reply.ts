@@ -139,6 +139,15 @@ export interface ReplyStore {
 }
 
 /**
+ * Where a task's last delivered answer is kept. One marker per task: tasks answer independently, so a later entry id
+ * sent first by one must not hide another's answer. The first task keeps the key from before tasks.
+ */
+export function deliveredStore(kv: { get(key: string): unknown; put(key: string, value: number): void }, task: string): ReplyStore {
+	const key = task === "1" ? "tg_delivered" : `tg_delivered:${task}`;
+	return { get: () => kv.get(key) as number | undefined, set: (id) => kv.put(key, id) };
+}
+
+/**
  * Sends a conversation's answers. At-least-once: the id of the last delivered answer is stored only after every
  * chunk went out, so an answer interrupted midway is sent again (a rare duplicate) and one already delivered is not.
  */

@@ -1,0 +1,41 @@
+import type { SqlStorage } from "../secrets/secret-store";
+
+/** pi's root session. A chat that predates tasks keeps its transcript there, as task 1. */
+const FIRST_TASK = "1";
+
+/**
+ * One chat's tasks, each a pi session in the chat's own object. The active task is the last one used. The links
+ * remember which task an operation or a reminder belongs to, so a later switch cannot move it.
+ */
+export class Tasks {
+	constructor(private readonly sql: SqlStorage) {
+		sql.exec(
+			"CREATE TABLE IF NOT EXISTS iris_tasks (id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', summary TEXT NOT NULL DEFAULT '', last_used INTEGER NOT NULL DEFAULT 0)",
+		);
+		sql.exec("CREATE TABLE IF NOT EXISTS iris_task_links (key TEXT PRIMARY KEY, task_id TEXT NOT NULL)");
+		sql.exec("INSERT OR IGNORE INTO iris_tasks (id) VALUES (?)", FIRST_TASK);
+	}
+
+	active(): string {
+		return (this.sql.exec("SELECT id FROM iris_tasks ORDER BY last_used DESC LIMIT 1").toArray()[0] as { id: string }).id;
+	}
+
+	/** Makes `id` the active task, adding it first when it is new. */
+	use(id: string, title = ""): void {
+		this.sql.exec("INSERT OR IGNORE INTO iris_tasks (id, title) VALUES (?, ?)", id, title);
+		// One past the newest, so two switches within the same millisecond still order.
+		this.sql.exec("UPDATE iris_tasks SET last_used = MAX(?, (SELECT MAX(last_used) + 1 FROM iris_tasks)) WHERE id = ?", Date.now(), id);
+	}
+
+	/** The task `key` was linked to; the first task for anything never linked (it predates tasks). */
+	of(key: string): string {
+		const row = this.sql.exec("SELECT task_id FROM iris_task_links WHERE key = ?", key).toArray()[0] as { task_id: string } | undefined;
+		return row?.task_id ?? FIRST_TASK;
+	}
+
+	/** Links `key` to `task` unless it already has one, and returns the one it has. */
+	link(key: string, task: string): string {
+		this.sql.exec("INSERT OR IGNORE INTO iris_task_links (key, task_id) VALUES (?, ?)", key, task);
+		return this.of(key);
+	}
+}
