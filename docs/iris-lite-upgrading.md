@@ -27,6 +27,10 @@ Check `GET /setup/status` afterwards - `version` is what's actually deployed,
 `latestVersion` is the newest release on npm (`null` if the registry can't be
 reached, or nothing's published yet).
 
+## Tasks on an existing install
+
+Nothing to do: each conversation's history becomes its first task on the next message.
+
 ## If a release adds or renames a Durable Object class
 
 Check the release's own CHANGELOG entry. If it does either of these,

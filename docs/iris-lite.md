@@ -20,6 +20,7 @@ to a newer release.
 
 - [Sessions API](iris-lite-sessions) - creating, messaging, streaming and
   deleting conversations over HTTP.
+- [Tasks](iris-lite-telegram) - one chat, several tasks, each with its own context.
 - [Prompt and memory](iris-lite-memory) - what the model is told, and its
   three memory layers.
 - [Files](iris-lite-files) - each conversation's workspace and its size caps.

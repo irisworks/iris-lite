@@ -28,5 +28,6 @@ the conversation.
 
 The agent changes them only with the `memory` tool. Each layer holds at most
 8 KB, and a write over that is refused with a message telling the agent to
-rewrite the layer shorter. Memory survives a reset of the conversation;
+rewrite the layer shorter. All of a conversation's tasks share its memory, and it
+survives a reset of any of them;
 deleting the conversation deletes its chat memory.

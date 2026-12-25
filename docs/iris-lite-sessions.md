@@ -26,7 +26,8 @@ A message to an idle conversation may be moved to another task, or a new one,
 by a short router call on the chat's own provider (see [Telegram](iris-lite-telegram)). The
 `message` and `operations` responses carry `task`, the number of the task that
 answered, and `message` also carries `switchedFrom` when the router moved it.
-Switch back with the route below. A retried request is never moved again.
+Switch back with the route below. A retried request is never moved again, and no
+message is moved while any task has a run or a command approval waiting.
 
 `GET /sessions/:id/tasks` answers `{ tasks: [{ n, title, active }] }`. `POST
 /sessions/:id/tasks` (optional `{ title }`) starts a task, makes it active and
