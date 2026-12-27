@@ -74,6 +74,12 @@ describe("createBotWithIrisBot", () => {
 	it("fails clearly when the request expires, when the token cannot be fetched, and when nobody taps Create", async () => {
 		await expect(createBotWithIrisBot(setup([created(), Response.json({ error: "x" }, { status: 404 })]).args)).rejects.toThrow(/expired/);
 		await expect(createBotWithIrisBot(setup([created(), Response.json({ status: "failed" })]).args)).rejects.toThrow(/could not get the new bot's token/);
-		await expect(createBotWithIrisBot(setup([created(), ...Array.from({ length: 20 }, () => Response.json({ status: "waiting" }))]).args)).rejects.toThrow(/timed out/);
+		await expect(createBotWithIrisBot(setup([created(), ...Array.from({ length: 20 }, () => Response.json({ status: "waiting" }))]).args)).rejects.toThrow(/timed out.*changed the name or username.*delete that bot in BotFather.*Nothing was changed/);
+	});
+
+	it("tells the person not to edit the name or username in Telegram", async () => {
+		const { args, log } = setup([created(), Response.json({ status: "ready", botToken: "t" })]);
+		await createBotWithIrisBot(args);
+		expect(log.mock.calls.flat().join("\n")).toMatch(/Don't change the name or username in Telegram/);
 	});
 });

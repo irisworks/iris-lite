@@ -13,7 +13,7 @@ export async function createBotWithIrisBot({
 	fetchImpl = fetch,
 	sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 	pollMs = 3000,
-	timeoutMs = 10 * 60_000,
+	timeoutMs = 3 * 60_000,
 	now = Date.now,
 }) {
 	const name = (await prompt("Bot name shown in Telegram [Iris Lite]: ")).trim() || "Iris Lite";
@@ -42,7 +42,7 @@ export async function createBotWithIrisBot({
 		log(`${created.error ?? "that username cannot be used"}. Try another one.`);
 	}
 
-	log(`Open this link in Telegram and tap Create (no BotFather needed):\n  ${created.createLink}\nWaiting for you to tap Create ...`);
+	log(`Open this link in Telegram and tap Create (no BotFather needed):\n  ${created.createLink}\nDon't change the name or username in Telegram - just tap Create.\nWaiting for you to tap Create ...`);
 
 	const deadline = now() + timeoutMs;
 	while (now() < deadline) {
@@ -62,5 +62,5 @@ export async function createBotWithIrisBot({
 			return body.botToken;
 		}
 	}
-	throw new Error("timed out waiting for you to tap Create. Nothing was changed.");
+	throw new Error("timed out: no new bot arrived. If you changed the name or username in Telegram, delete that bot in BotFather and run the installer again; otherwise just run it again. Nothing was changed.");
 }
