@@ -42,6 +42,18 @@ Cloudflare account to a claimed Telegram bot.
   wrong token stops it with "Telegram rejected this bot token" and changes
   nothing. If Telegram itself is down or rate limiting, it says to try again
   instead of calling the token wrong.
+  Press Enter at that question instead to create the bot with the **Iris Bot**,
+  with no BotFather: the script asks for a bot name and a username (ending in
+  `bot`), asks the Iris gateway for a bot, prints a Telegram link, and waits
+  while you tap **Create**. The gateway hands the new bot's token to the script
+  once, and deletes it after that or after 15 minutes. A username that is
+  already taken on Telegram is refused straight away, and you are asked for
+  another. Only the new bot's token passes through the gateway: your Cloudflare
+  token, `IRIS_API_TOKEN` and `IRIS_ENCRYPTION_KEY` never do. The gateway
+  limits each address to a few bot requests a minute, and the script says how
+  long to wait if you hit it. The gateway address is built in; set
+  `IRIS_GATEWAY_URL` to use a different one. Note that the Iris Bot manages the
+  bots it creates, so it can fetch such a bot's token again later.
 - Asks for a model provider (`workers-ai`, the default, `anthropic` or `openai`) with its
   key, and optionally a model id. The other providers (`azure-foundry`,
   `custom`, `amazon-bedrock`) are set after install: see

@@ -13,11 +13,17 @@ import qrcodeTerminal from "qrcode-terminal";
  * to parse as JSON at all - never on a well-formed JSON error response (a real auth failure, a
  * real 4xx from the Worker itself), which retrying would never fix.
  */
-async function fetchJson(url, options, { fetchImpl = fetch, attempts = 5, delayMs = 1000, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) } = {}) {
+async function fetchJson(url, options, { fetchImpl = fetch, attempts = 5, delayMs = 1000, retryServerErrors = false, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) } = {}) {
 	for (let attempt = 1; ; attempt++) {
 		const response = await fetchImpl(url, options);
 		try {
 			const body = await response.json();
+			// Only for reads (see getSetupStatus): a brand-new Worker can answer 5xx "internal error" in JSON for a few
+			// seconds after its first deploy, which is the same warm-up delay as above. Never for a POST such as claim.
+			if (retryServerErrors && response.status >= 500 && attempt < attempts) {
+				await sleep(delayMs);
+				continue;
+			}
 			return { response, body };
 		} catch (parseError) {
 			if (attempt >= attempts) throw new Error(`non-JSON response from ${url} after ${attempts} attempt(s) - likely a post-deploy propagation delay that never resolved: ${parseError.message}`);
@@ -60,7 +66,7 @@ export async function claimBot(workerUrl, apiToken, fetchImpl = fetch, retryOpti
 
 /** `GET /setup/status` on the deployed Worker. */
 export async function getSetupStatus(workerUrl, apiToken, fetchImpl = fetch, retryOptions = {}) {
-	const { response, body } = await fetchJson(`${workerUrl}/setup/status`, { headers: { Authorization: `Bearer ${apiToken}` } }, { fetchImpl, ...retryOptions });
+	const { response, body } = await fetchJson(`${workerUrl}/setup/status`, { headers: { Authorization: `Bearer ${apiToken}` } }, { fetchImpl, retryServerErrors: true, ...retryOptions });
 	if (!response.ok) throw Object.assign(new Error(body.error?.message ?? `setup status failed (${response.status})`), { status: response.status });
 	return body;
 }

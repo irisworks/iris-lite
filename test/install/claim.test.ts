@@ -87,6 +87,24 @@ describe("getSetupStatus", () => {
 		await expect(getSetupStatus(URL, "tok-1", fetchImpl, { delayMs: 1, sleep })).resolves.toEqual({ telegram: { owner: "unclaimed" } });
 		expect(sleep).toHaveBeenCalledTimes(1);
 	});
+
+	it("retries a 5xx right after the first deploy, but a real 4xx is not retried", async () => {
+		const sleep = vi.fn(async () => {});
+		const flaky = vi.fn()
+			.mockResolvedValueOnce(Response.json({ error: { message: "internal error" } }, { status: 500 }))
+			.mockResolvedValueOnce(Response.json({ error: { message: "internal error" } }, { status: 500 }))
+			.mockResolvedValueOnce(Response.json({ telegram: { owner: "unclaimed" } }));
+		await expect(getSetupStatus(URL, "tok-1", flaky as unknown as typeof fetch, { delayMs: 1, sleep })).resolves.toEqual({ telegram: { owner: "unclaimed" } });
+		expect(flaky).toHaveBeenCalledTimes(3);
+
+		const refused = vi.fn(async () => Response.json({ error: { message: "forbidden" } }, { status: 403 }));
+		await expect(getSetupStatus(URL, "tok-1", refused as unknown as typeof fetch, { delayMs: 1, sleep })).rejects.toMatchObject({ status: 403 });
+		expect(refused).toHaveBeenCalledTimes(1);
+
+		const down = vi.fn(async () => Response.json({ error: { message: "internal error" } }, { status: 500 }));
+		await expect(getSetupStatus(URL, "tok-1", down as unknown as typeof fetch, { delayMs: 1, sleep })).rejects.toMatchObject({ status: 500 });
+		expect(down).toHaveBeenCalledTimes(5);
+	});
 });
 
 describe("pollUntilClaimed", () => {
