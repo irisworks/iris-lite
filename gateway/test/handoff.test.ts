@@ -33,6 +33,14 @@ describe("BotHandoff", () => {
 		expect((await handoff.pickup(made.id, made.pickupSecret)).code).toBe(404);
 	});
 
+	it("says who tapped Create", async () => {
+		const { handoff } = setup();
+		const made = await handoff.create({ botUsername: "acme_iris_bot" });
+		if (!made.ok) throw new Error(made.error);
+		handoff.onManagedBot({ id: 7, username: "acme_iris_bot" }, 42);
+		expect((await handoff.pickup(made.id, made.pickupSecret)).body.ownerId).toBe(42);
+	});
+
 	it("refuses a wrong secret and never reveals the token to it", async () => {
 		const { handoff } = setup();
 		const made = await handoff.create({ botUsername: "acme_iris_bot" });

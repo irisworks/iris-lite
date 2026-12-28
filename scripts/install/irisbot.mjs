@@ -65,7 +65,7 @@ export async function createBotWithIrisBot({
 		if (body.status === "failed") throw new Error(`the Iris gateway could not get the new bot's token. ${recover}`);
 		if (body.status === "ready" && body.botToken) {
 			log(`bot @${created.botUsername} created through the Iris Bot. If setup fails later, copy its token from @BotFather (/mybots) and paste it on the next run.`);
-			return body.botToken;
+			return { botToken: body.botToken, ownerId: body.ownerId };
 		}
 	}
 	throw new Error(`timed out: no new bot arrived${lastError ? ` (last gateway error: ${lastError})` : " - did you change the name or username in Telegram?"}. ${recover}`);

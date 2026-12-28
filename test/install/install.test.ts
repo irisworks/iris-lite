@@ -85,7 +85,7 @@ describe("runInstall", () => {
 		expect(result.encryptionKey).toBeTypeOf("string");
 		// the claim flow runs, authenticated with the freshly generated token
 		expect(claim.getSetupStatus).toHaveBeenCalledWith("https://iris-lite-dev.example.workers.dev", result.apiToken);
-		expect(claim.claimBot).toHaveBeenCalledWith("https://iris-lite-dev.example.workers.dev", result.apiToken);
+		expect(claim.claimBot).toHaveBeenCalledWith("https://iris-lite-dev.example.workers.dev", result.apiToken, undefined, { ownerId: undefined });
 		expect(claim.printClaimQr).toHaveBeenCalledWith("https://t.me/my_bot?start=abc123", log);
 		expect(claim.pollUntilClaimed).toHaveBeenCalledTimes(1);
 		expect(result.claimed).toBe(true);
@@ -193,7 +193,7 @@ describe("runInstall", () => {
 			const result = await runInstall({ prompt, cf: fakeCf({ id: "iris-lite" }, false), wrangler: fakeWrangler(EXISTING), claim, log });
 
 			expect(claim.getSetupStatus).toHaveBeenCalledWith(URL, "old-api-token");
-			expect(claim.claimBot).toHaveBeenCalledWith(URL, "old-api-token");
+			expect(claim.claimBot).toHaveBeenCalledWith(URL, "old-api-token", undefined, { ownerId: undefined });
 			expect(claim.pollUntilClaimed).toHaveBeenCalledWith(URL, "old-api-token");
 			expect(result.claimed).toBe(true);
 			expect(result.apiToken).toBeUndefined();
@@ -425,5 +425,28 @@ describe("runInstall and the Iris Bot", () => {
 		await runInstall({ prompt: fakePrompt([...answers, ""]).prompt, cf: fakeCf({ id: "iris-lite" }), wrangler, claim: fakeClaim(), log: vi.fn(), irisBot });
 		expect(irisBot.createBotWithIrisBot).not.toHaveBeenCalled();
 		expect(wrangler.bulkSecrets.mock.calls[0]![0]).not.toHaveProperty("TELEGRAM_BOT_TOKEN");
+	});
+});
+
+describe("runInstall on a Worker set up from /setup", () => {
+	it("keeps its bot and does not add an encryption key", async () => {
+		const irisBot = { createBotWithIrisBot: vi.fn() };
+		const wrangler = fakeWrangler(["IRIS_API_TOKEN"]);
+		await runInstall({ prompt: fakePrompt(["cf-tok-1", "", "", "", ""]).prompt, cf: fakeCf({ id: "iris-lite" }), wrangler, claim: fakeClaim(), log: vi.fn(), irisBot });
+		expect(irisBot.createBotWithIrisBot).not.toHaveBeenCalled();
+		const secrets = wrangler.bulkSecrets.mock.calls[0]![0];
+		expect(secrets).not.toHaveProperty("IRIS_ENCRYPTION_KEY");
+		expect(secrets).not.toHaveProperty("TELEGRAM_BOT_TOKEN");
+	});
+});
+
+describe("runInstall with a bot the gateway saw being created", () => {
+	it("makes that person the owner, with no Start link to wait for", async () => {
+		const irisBot = { createBotWithIrisBot: vi.fn().mockResolvedValue({ botToken: "t", ownerId: 42 }) };
+		const claim = fakeClaim();
+		claim.claimBot.mockResolvedValue({ owner: "claimed", link: "https://t.me/my_bot" });
+		await runInstall({ prompt: fakePrompt(["cf-tok-1", "", "", ""]).prompt, cf: fakeCf({ id: "iris-lite" }), wrangler: fakeWrangler([]), claim, log: vi.fn(), irisBot });
+		expect(claim.claimBot.mock.calls[0]![3]).toEqual({ ownerId: 42 });
+		expect(claim.pollUntilClaimed).not.toHaveBeenCalled();
 	});
 });

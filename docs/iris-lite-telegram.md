@@ -64,6 +64,15 @@ a long quiet may take a moment longer. The conversation sends its own reply, so 
   fails to download) gets a short reply in the chat and nothing is sent to the agent. This needs
   `TELEGRAM_BOT_TOKEN`.
 
+## Creating the bot from `/setup`
+
+With no `TELEGRAM_BOT_TOKEN` variable, `/setup` offers **Create my bot**: your browser asks the Iris gateway
+(`IRIS_GATEWAY_URL` to use another) for a bot, you tap **Create** in Telegram, and the page saves the token as the
+encrypted, proxy-only secret `TELEGRAM-BOT-TOKEN`. The gateway also says who tapped **Create**, and that user
+becomes the owner (`POST /telegram/claim` with `{ ownerId }`), so there is no Start link. Come back to the
+`/setup` tab after tapping Create: the page does this step. The Iris Bot stays the manager of
+that bot, so it can fetch its token later.
+
 ## Command approvals
 
 Each approval prompt has **Approve** and **Deny** buttons; replying `yes` or `no` to it still works.

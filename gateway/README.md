@@ -15,6 +15,8 @@ It is **not** part of the `@irisworks/iris-lite` npm package. Customers never de
 
 The customer's Iris Lite Worker, secrets and model keys stay on their own Cloudflare account. The gateway never sees them.
 
+A customer's `/setup` page calls the two `/bot-requests` routes from the browser, so they allow any origin.
+
 ## What the company holds
 
 The Iris Bot stays the **manager** of every bot it creates, so it can fetch any of those bots' tokens later. Tell customers this plainly. Customers who don't want that can paste a BotFather token into the installer instead; the gateway is optional.

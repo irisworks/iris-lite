@@ -80,13 +80,17 @@ export async function runInstall({ prompt, cf, wrangler, claim, log, dryRun = fa
 	const existingSecrets = await wrangler.listSecrets(accountId, apiToken, workerName);
 
 	// A BotFather token, or Enter: keep the bot an earlier run set up, else have the Iris gateway create one.
-	const hasBot = existingSecrets.has("TELEGRAM_BOT_TOKEN");
+	// A Worker with a token but no encryption key was set up by the Deploy button and /setup: its bot token is saved inside
+	// the Worker, and its key is derived from IRIS_API_TOKEN. A new key here would make everything it stored unreadable.
+	const fromSetupPage = existingSecrets.has("IRIS_API_TOKEN") && !existingSecrets.has("IRIS_ENCRYPTION_KEY");
+	const hasBot = existingSecrets.has("TELEGRAM_BOT_TOKEN") || fromSetupPage;
 	const typedToken = (await prompt(`Telegram bot token from @BotFather - or press Enter to ${hasBot ? "keep the current bot" : "create your bot with the Iris Bot instead"}: `)).trim();
 	const createBot = !typedToken && !hasBot;
 	if (createBot && !irisBot) throw new Error("a Telegram bot token is required");
 	// A dry run must not create a real bot.
 	if (createBot && dryRun) log("--dry-run: would create a new bot with the Iris Bot");
-	const telegramBotToken = typedToken || (createBot && !dryRun ? await irisBot.createBotWithIrisBot({ log }) : undefined);
+	const newBot = createBot && !dryRun ? await irisBot.createBotWithIrisBot({ log }) : undefined;
+	const telegramBotToken = typedToken || newBot?.botToken;
 	// Before anything is stored: a typo on a re-run would otherwise replace the working token and silence the bot.
 	if (telegramBotToken) await claim.checkBotToken(telegramBotToken);
 
@@ -101,7 +105,7 @@ export async function runInstall({ prompt, cf, wrangler, claim, log, dryRun = fa
 	// either on a re-run would make every secret already encrypted under the old key
 	// unreadable, and would invalidate the bearer token every existing client holds.
 	const newApiToken = existingSecrets.has("IRIS_API_TOKEN") ? undefined : generateApiToken();
-	const newEncryptionKey = existingSecrets.has("IRIS_ENCRYPTION_KEY") ? undefined : generateEncryptionKey();
+	const newEncryptionKey = existingSecrets.has("IRIS_ENCRYPTION_KEY") || fromSetupPage ? undefined : generateEncryptionKey();
 
 	// Printed immediately, not "at the end": Cloudflare secrets are write-only, so once
 	// wrangler.bulkSecrets below sets one, there is no way to ever read it back. A real
@@ -168,11 +172,16 @@ export async function runInstall({ prompt, cf, wrangler, claim, log, dryRun = fa
 				log("the Telegram bot is already claimed");
 				claimed = true;
 			} else {
-				const { link } = await steps.claimBot(url, claimToken);
-				log(`claim link: ${link}`);
-				await steps.printClaimQr(link, log);
-				await steps.pollUntilClaimed(url, claimToken);
-				log("claimed - send a message to the bot on Telegram to try it");
+				const claim = await steps.claimBot(url, claimToken, undefined, { ownerId: newBot?.ownerId });
+				if (claim.owner === "claimed") {
+					log(`you are the owner - open your bot and press Start: ${claim.link}`);
+					await steps.printClaimQr(claim.link, log);
+				} else {
+					log(`claim link: ${claim.link}`);
+					await steps.printClaimQr(claim.link, log);
+					await steps.pollUntilClaimed(url, claimToken);
+					log("claimed - send a message to the bot on Telegram to try it");
+				}
 				claimed = true;
 			}
 		} catch (error) {

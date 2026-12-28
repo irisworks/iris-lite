@@ -14,7 +14,8 @@ export interface Env extends LangfuseEnv {
 	IRIS_API_TOKEN: string;
 	IRIS_SANDBOX_ENABLED?: string;
 	TELEGRAM_BOT_TOKEN?: string; // blank until Telegram is set up
-	IRIS_ENCRYPTION_KEY: string;
+	IRIS_ENCRYPTION_KEY?: string; // derived from IRIS_API_TOKEN when unset
+	IRIS_GATEWAY_URL?: string; // where /setup gets a new bot from
 	IRIS_MODEL_PROVIDER?: string; // defaults to workers-ai, which needs no key
 	IRIS_MODEL_API_KEY?: string; // not needed for workers-ai
 	IRIS_MODEL?: string; // each provider has a default
