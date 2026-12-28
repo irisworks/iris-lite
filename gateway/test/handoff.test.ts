@@ -52,6 +52,15 @@ describe("BotHandoff", () => {
 		expect((await handoff.pickup(made.id, made.pickupSecret)).body.status).toBe("ready");
 	});
 
+	it("never hands out a bot a second time, even after a restart", async () => {
+		const { handoff } = setup();
+		handoff.importIssued([7]);
+		const made = await handoff.create({ botUsername: "acme_iris_bot" });
+		if (!made.ok) throw new Error(made.error);
+		handoff.onManagedBot({ id: 7, username: "acme_iris_bot" });
+		expect((await handoff.pickup(made.id, made.pickupSecret)).body).toEqual({ status: "waiting" });
+	});
+
 	it("ignores a bot nobody asked for", async () => {
 		const { handoff } = setup();
 		const made = await handoff.create({ botUsername: "acme_iris_bot" });
@@ -152,8 +161,10 @@ describe("usernames already taken on Telegram", () => {
 		expect(calls).toBe(2);
 	});
 
-	it("lets Telegram decide when the check itself fails", async () => {
-		expect(await make(async () => { throw new Error("offline"); }).create({ botUsername: "any_name_bot" })).toMatchObject({ ok: true });
+	it("refuses a chosen name it cannot check, but still picks one", async () => {
+		const offline = make(async () => { throw new Error("offline"); });
+		expect(await offline.create({ botUsername: "any_name_bot" })).toMatchObject({ ok: false, status: 503 });
+		expect(await offline.create({})).toMatchObject({ ok: true });
 	});
 
 	it("reads the public t.me page: a bot page has a title, an unused name does not", async () => {

@@ -23,7 +23,7 @@ The Iris Bot stays the **manager** of every bot it creates, so it can fetch any 
 
 ## Limits
 
-Per IP address: 5 creates a minute and 10 a day; 60 polls a minute. Across everyone: 200 creates a day. Over a limit the gateway answers `429` with a `retry-after` header. The Telegram webhook is not limited.
+Per IPv4 address or IPv6 /64: 5 creates a minute and 10 a day; 60 polls a minute. Across everyone: 200 creates a day. Over a limit the gateway answers `429` with a `retry-after` header. The Telegram webhook is not limited.
 
 ## Deploy (once, by the company)
 
