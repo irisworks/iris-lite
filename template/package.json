@@ -4,7 +4,7 @@
 	"private": true,
 	"type": "module",
 	"scripts": {
-		"deploy": "wrangler deploy"
+		"deploy": "node deploy.mjs"
 	},
 	"dependencies": {
 		"@irisworks/iris-lite": "file:./irisworks-iris-lite-0.1.0.tgz"
@@ -15,7 +15,7 @@
 	"cloudflare": {
 		"bindings": {
 			"IRIS_API_TOKEN": {
-				"description": "Your Iris password. Run `openssl rand -base64 32` and paste the result, or set a strong password of your own. Next: when the deploy finishes, click Visit, then Finish setup, and type it once more."
+				"description": "Choose a strong password, or run `openssl rand -base64 32`. You'll need it once more after deploying."
 			}
 		}
 	}
