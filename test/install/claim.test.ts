@@ -103,7 +103,7 @@ describe("getSetupStatus", () => {
 
 		const down = vi.fn(async () => Response.json({ error: { message: "internal error" } }, { status: 500 }));
 		await expect(getSetupStatus(URL, "tok-1", down as unknown as typeof fetch, { delayMs: 1, sleep })).rejects.toMatchObject({ status: 500 });
-		expect(down).toHaveBeenCalledTimes(5);
+		expect(down).toHaveBeenCalledTimes(30);
 	});
 });
 

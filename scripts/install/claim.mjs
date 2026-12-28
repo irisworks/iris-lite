@@ -66,7 +66,7 @@ export async function claimBot(workerUrl, apiToken, fetchImpl = fetch, retryOpti
 
 /** `GET /setup/status` on the deployed Worker. */
 export async function getSetupStatus(workerUrl, apiToken, fetchImpl = fetch, retryOptions = {}) {
-	const { response, body } = await fetchJson(`${workerUrl}/setup/status`, { headers: { Authorization: `Bearer ${apiToken}` } }, { fetchImpl, retryServerErrors: true, ...retryOptions });
+	const { response, body } = await fetchJson(`${workerUrl}/setup/status`, { headers: { Authorization: `Bearer ${apiToken}` } }, { fetchImpl, retryServerErrors: true, attempts: 30, delayMs: 2000, ...retryOptions }); // a new workers.dev address can take a minute to answer
 	if (!response.ok) throw Object.assign(new Error(body.error?.message ?? `setup status failed (${response.status})`), { status: response.status });
 	return body;
 }
