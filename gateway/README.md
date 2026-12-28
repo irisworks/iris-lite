@@ -8,8 +8,10 @@ It is **not** part of the `@irisworks/iris-lite` npm package. Customers never de
 
 1. The installer (or `/kit`) sends `POST /bot-requests` with a bot name and an optional username. The gateway answers with a request id, a pickup secret, the chosen username and a `https://t.me/newbot/...` Create link.
 2. The customer opens the link in Telegram and taps **Create**, without editing the name or username. The bot belongs to their own Telegram account.
-3. Telegram tells the gateway (`managed_bot` update) and the gateway fetches the new bot's token.
-4. The installer polls `GET /bot-requests/:id` with the pickup secret and receives the token **once**. A second pickup gets 404. A request expires after 15 minutes, and at most 500 are held at once.
+3. Telegram tells the gateway (`managed_bot` update) and the gateway notes the new bot's id.
+4. The installer polls `GET /bot-requests/:id` with the pickup secret and receives the token **once**: the gateway fetches it from Telegram at that moment and never stores it. A second pickup gets 404. A request expires after 15 minutes, and at most 500 are held at once.
+
+**Only tap a Create link that your own installer or `/kit` page showed you.** Whoever made a link receives the token of the bot created through it, and the gateway cannot tell who taps it.
 
 The customer's Iris Lite Worker, secrets and model keys stay on their own Cloudflare account. The gateway never sees them.
 
@@ -19,7 +21,7 @@ The Iris Bot stays the **manager** of every bot it creates, so it can fetch any 
 
 ## Limits
 
-Per IP address: 5 creates a minute and 20 an hour; 60 polls a minute. Across everyone: 200 creates a day. Over a limit the gateway answers `429` with a `retry-after` header. The Telegram webhook is not limited.
+Per IP address: 5 creates a minute and 10 a day; 60 polls a minute. Across everyone: 200 creates a day. Over a limit the gateway answers `429` with a `retry-after` header. The Telegram webhook is not limited.
 
 ## Deploy (once, by the company)
 
