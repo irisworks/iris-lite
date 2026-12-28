@@ -89,7 +89,8 @@ export async function runInstall({ prompt, cf, wrangler, claim, log, dryRun = fa
 	if (createBot && !irisBot) throw new Error("a Telegram bot token is required");
 	// A dry run must not create a real bot.
 	if (createBot && dryRun) log("--dry-run: would create a new bot with the Iris Bot");
-	const telegramBotToken = typedToken || (createBot && !dryRun ? await irisBot.createBotWithIrisBot({ log }) : undefined);
+	const newBot = createBot && !dryRun ? await irisBot.createBotWithIrisBot({ log }) : undefined;
+	const telegramBotToken = typedToken || newBot?.botToken;
 	// Before anything is stored: a typo on a re-run would otherwise replace the working token and silence the bot.
 	if (telegramBotToken) await claim.checkBotToken(telegramBotToken);
 
@@ -171,11 +172,16 @@ export async function runInstall({ prompt, cf, wrangler, claim, log, dryRun = fa
 				log("the Telegram bot is already claimed");
 				claimed = true;
 			} else {
-				const { link } = await steps.claimBot(url, claimToken);
-				log(`claim link: ${link}`);
-				await steps.printClaimQr(link, log);
-				await steps.pollUntilClaimed(url, claimToken);
-				log("claimed - send a message to the bot on Telegram to try it");
+				const claim = await steps.claimBot(url, claimToken, undefined, { ownerId: newBot?.ownerId });
+				if (claim.owner === "claimed") {
+					log(`you are the owner - open your bot and press Start: ${claim.link}`);
+					await steps.printClaimQr(claim.link, log);
+				} else {
+					log(`claim link: ${claim.link}`);
+					await steps.printClaimQr(claim.link, log);
+					await steps.pollUntilClaimed(url, claimToken);
+					log("claimed - send a message to the bot on Telegram to try it");
+				}
 				claimed = true;
 			}
 		} catch (error) {

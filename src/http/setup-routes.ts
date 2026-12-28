@@ -28,6 +28,10 @@ export async function telegramClaim(request: Request, env: Env, id: string): Pro
 	const botToken = await telegramBotToken(env);
 	if (!botToken) return errorResponse(409, "not_configured", "TELEGRAM_BOT_TOKEN is not set", id);
 
+	// `{ ownerId }`: the gateway saw who created the bot, so that user becomes the owner with no Start link.
+	const { ownerId } = ((await request.json().catch(() => null)) ?? {}) as { ownerId?: unknown };
+	if (ownerId !== undefined && !(Number.isSafeInteger(ownerId) && (ownerId as number) > 0)) return errorResponse(400, "bad_request", "ownerId must be a Telegram user id", id);
+
 	try {
 		// Not a second getMe round trip to tell which bot this is: a token is "<bot id>:<secret>". The name is asked once per bot.
 		const botId = botToken.split(":")[0];
@@ -56,7 +60,12 @@ export async function telegramClaim(request: Request, env: Env, id: string): Pro
 
 		const token = await ws.beginTelegramClaim();
 		if (!token) return alreadyClaimed();
-		return Response.json({ link: `https://t.me/${bot.username}?start=${token}` });
+		if (ownerId === undefined) return Response.json({ link: `https://t.me/${bot.username}?start=${token}` });
+		// A private chat's id is the user's own id.
+		if (!(await ws.claimTelegram(token, { userId: ownerId as number, chatId: ownerId as number }))) return alreadyClaimed();
+		// A Start pressed before this claim was ignored, so greet them now. It fails, harmlessly, if they have not pressed it yet.
+		await callTelegram(botToken, "sendMessage", { chat_id: ownerId, text: "You are now the owner of this Iris. Send me a message to get started." }).catch(() => {});
+		return Response.json({ owner: "claimed", link: `https://t.me/${bot.username}` });
 	} catch (error) {
 		return errorResponse(502, "telegram_error", error instanceof Error ? error.message : "Telegram call failed", id);
 	}

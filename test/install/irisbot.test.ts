@@ -21,7 +21,7 @@ const created = () => Response.json({ id: "req1", pickupSecret: "secret1", botUs
 describe("createBotWithIrisBot", () => {
 	it("asks the gateway for a bot, shows the link, waits for Create, and returns the token", async () => {
 		const { args, calls, log } = setup([created(), Response.json({ status: "waiting" }), Response.json({ status: "ready", botToken: "222:TOKEN" })]);
-		await expect(createBotWithIrisBot(args)).resolves.toBe("222:TOKEN");
+		await expect(createBotWithIrisBot(args)).resolves.toEqual({ botToken: "222:TOKEN" });
 
 		expect(JSON.parse(String(calls[0]!.init!.body))).toEqual({ name: "Iris Lite" }); // the gateway picks the username
 		expect(calls[1]!.url).toBe("http://gw/bot-requests/req1");
@@ -32,7 +32,7 @@ describe("createBotWithIrisBot", () => {
 
 	it("keeps waiting through a dropped connection", async () => {
 		const { args } = setup([created(), new TypeError("fetch failed"), Response.json({ status: "ready", botToken: "t" })]);
-		await expect(createBotWithIrisBot(args)).resolves.toBe("t");
+		await expect(createBotWithIrisBot(args)).resolves.toEqual({ botToken: "t" });
 	});
 
 	it("says what to do when the gateway cannot be reached", async () => {

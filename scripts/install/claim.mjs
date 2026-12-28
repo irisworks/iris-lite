@@ -53,11 +53,14 @@ export async function checkBotToken(botToken, fetchImpl = fetch) {
 	throw new Error(`Telegram answered ${response.status} when checking the bot token - try again in a moment. Nothing was changed.`);
 }
 
-/** `POST /telegram/claim` on the deployed Worker itself (not Cloudflare's API) - returns `{ link }`. */
-export async function claimBot(workerUrl, apiToken, fetchImpl = fetch, retryOptions = {}) {
+/**
+ * `POST /telegram/claim` on the deployed Worker itself (not Cloudflare's API) - returns `{ link }`, or with `ownerId`
+ * (the Telegram user who created the bot) `{ owner: "claimed", link }`.
+ */
+export async function claimBot(workerUrl, apiToken, fetchImpl = fetch, { ownerId, ...retryOptions } = /** @type {Record<string, any>} */ ({})) {
 	const { response, body } = await fetchJson(
 		`${workerUrl}/telegram/claim`,
-		{ method: "POST", headers: { Authorization: `Bearer ${apiToken}` } },
+		{ method: "POST", headers: { Authorization: `Bearer ${apiToken}` }, ...(ownerId ? { body: JSON.stringify({ ownerId }) } : {}) },
 		{ fetchImpl, ...retryOptions },
 	);
 	if (!response.ok) throw Object.assign(new Error(body.error?.message ?? `telegram claim failed (${response.status})`), { status: response.status });
