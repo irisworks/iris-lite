@@ -23,15 +23,17 @@ Cloudflare account to a claimed Telegram bot.
 
 - Sign in with a pasted Cloudflare API token (needs Workers Scripts Edit and
   AI Gateway Edit) - `wrangler login` is not required.
-- Asks for the Worker name (or takes `--name <worker>` and does not ask).
-  The default is `iris-lite-dev`; on a shared account use the team rule
+- Reads your account id from the token, and asks for it only if the token
+  shows more than one account or none.
+- Does not ask for a Worker name: it uses `iris-lite-dev`, or
+  `--name <worker>`. On a shared account use the team rule
   `iris-lite-<person>-<thing>`, so two people never replace each other's
   deploy. Lowercase letters, digits and dashes, at most 63 characters. The
   name is passed to every wrangler call (`secret list`, `secret bulk`,
   `deploy --name`), so `wrangler.jsonc` stays untouched. If a Worker with that
   name is already on the account, it asks before going on, every time (an
   upgrade of your own Worker or a replacement of someone else's look the same
-  to it), straight after the name and before the other questions. Later `wrangler` commands on a Worker with
+  to it), before the other questions. Later `wrangler` commands on a Worker with
   a custom name need `--name <worker>` too (for example
   `npx wrangler deploy --name <worker>` to upgrade, or
   `wrangler secret put <NAME> --name <worker>`), or they act on the name in
@@ -43,14 +45,12 @@ Cloudflare account to a claimed Telegram bot.
   nothing. If Telegram itself is down or rate limiting, it says to try again
   instead of calling the token wrong.
   Press Enter at that question instead to create the bot with the **Iris Bot**,
-  with no BotFather: the script asks for a bot name and a username (ending in
-  `bot`), asks the Iris gateway for a bot, prints a Telegram link, and waits
+  with no BotFather: the script asks the Iris gateway for a bot named
+  "Iris Lite" (the gateway picks the username), prints a Telegram link, and waits
   while you tap **Create**. The gateway hands the new bot's token to the script
-  once, and deletes it after that or after 15 minutes. A username that is
-  already taken on Telegram is refused straight away, and you are asked for
-  another. Leave the name and username as they are in Telegram's create box:
-  if you change them, the bot is not recognised, and the script gives up after
-  3 minutes. If a bot was created but setup failed, copy its token from
+  once, and deletes it after that or after 15 minutes. Leave the name and
+  username as they are in Telegram's create box: if you change them, the bot is
+  not recognised, and the script gives up after 3 minutes. If a bot was created but setup failed, copy its token from
   BotFather (`/mybots`) and paste it on the next run. On a re-run, Enter keeps
   the current bot. Only
   the new bot's token passes through the gateway: your Cloudflare

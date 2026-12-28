@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createBotWithIrisBot } from "../../scripts/install/irisbot.mjs";
 
-function setup(responses: Array<Response | Error>, answers = ["Acme Iris", "acme_iris_bot"]) {
+function setup(responses: Array<Response | Error>) {
 	const calls: { url: string; init?: RequestInit }[] = [];
 	const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {
 		calls.push({ url, init });
@@ -10,10 +10,9 @@ function setup(responses: Array<Response | Error>, answers = ["Acme Iris", "acme
 		if (next instanceof Error) throw next;
 		return next;
 	});
-	const prompt = vi.fn(async () => answers.shift() ?? "");
 	const log = vi.fn();
 	let clock = 0;
-	const args = { prompt, log, gatewayUrl: "http://gw", fetchImpl: fetchImpl as unknown as typeof fetch, sleep: async (ms: number) => void (clock += ms), now: () => clock, pollMs: 1000, timeoutMs: 10_000 };
+	const args = { log, gatewayUrl: "http://gw", fetchImpl: fetchImpl as unknown as typeof fetch, sleep: async (ms: number) => void (clock += ms), now: () => clock, pollMs: 1000, timeoutMs: 10_000 };
 	return { args, calls, log };
 }
 
@@ -24,17 +23,11 @@ describe("createBotWithIrisBot", () => {
 		const { args, calls, log } = setup([created(), Response.json({ status: "waiting" }), Response.json({ status: "ready", botToken: "222:TOKEN" })]);
 		await expect(createBotWithIrisBot(args)).resolves.toBe("222:TOKEN");
 
-		expect(JSON.parse(String(calls[0]!.init!.body))).toEqual({ name: "Acme Iris", botUsername: "acme_iris_bot" });
+		expect(JSON.parse(String(calls[0]!.init!.body))).toEqual({ name: "Iris Lite" }); // the gateway picks the username
 		expect(calls[1]!.url).toBe("http://gw/bot-requests/req1");
 		expect((calls[1]!.init!.headers as Record<string, string>).authorization).toBe("Bearer secret1");
 		expect(log.mock.calls[0]![0]).toContain("https://t.me/newbot/mgr/acme_iris_bot");
 		expect(JSON.stringify(log.mock.calls)).not.toContain("222:TOKEN");
-	});
-
-	it("lets the gateway pick the username when none is typed", async () => {
-		const { args, calls } = setup([created(), Response.json({ status: "ready", botToken: "t" })], ["Acme", ""]);
-		await createBotWithIrisBot(args);
-		expect(JSON.parse(String(calls[0]!.init!.body))).toEqual({ name: "Acme" });
 	});
 
 	it("keeps waiting through a dropped connection", async () => {
@@ -53,22 +46,8 @@ describe("createBotWithIrisBot", () => {
 		expect(calls).toHaveLength(1);
 	});
 
-	it("asks for another username when the first is taken on Telegram, then carries on", async () => {
-		const { args, calls, log } = setup(
-			[Response.json({ error: "@taken_bot is already taken on Telegram - choose another username" }, { status: 409 }), created(), Response.json({ status: "ready", botToken: "t" })],
-			["Acme", "taken_bot", "acme_iris_bot"],
-		);
-		await expect(createBotWithIrisBot(args)).resolves.toBe("t");
-		expect(JSON.parse(String(calls[0]!.init!.body)).botUsername).toBe("taken_bot");
-		expect(JSON.parse(String(calls[1]!.init!.body)).botUsername).toBe("acme_iris_bot");
-		expect(log.mock.calls[0]![0]).toContain("already taken on Telegram");
-		expect(log.mock.calls[0]![0]).toContain("Try another one");
-	});
-
-	it("gives up after repeated refusals, and does not loop on errors that are not about the username", async () => {
-		const taken = () => Response.json({ error: "taken" }, { status: 409 });
-		await expect(createBotWithIrisBot(setup([taken(), taken(), taken(), taken(), taken()], ["A", "a_bot", "b_bot", "c_bot", "d_bot", "e_bot"]).args)).rejects.toThrow(/refused the request.*Nothing was changed/);
-		await expect(createBotWithIrisBot(setup([Response.json({ error: "busy" }, { status: 503 })], ["A", "a_bot"]).args)).rejects.toThrow(/busy/);
+	it("reports a refused request", async () => {
+		await expect(createBotWithIrisBot(setup([Response.json({ error: "busy" }, { status: 503 })]).args)).rejects.toThrow(/refused the request: busy.*Nothing was changed/);
 	});
 
 	it("fails clearly when the request expires, when the token cannot be fetched, and when nobody taps Create", async () => {

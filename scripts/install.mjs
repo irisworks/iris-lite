@@ -65,9 +65,11 @@ export function setNetworkAttemptTimeout(env = process.env, execArgv = process.e
 export async function runInstall({ prompt, cf, wrangler, claim, log, dryRun = false, workerName: flagName = /** @type {string | undefined} */ (undefined), irisBot = /** @type {{ createBotWithIrisBot: Function } | undefined} */ (undefined) }) {
 	log("iris-lite installer");
 
-	const accountId = await prompt("Cloudflare account id: ");
 	const apiToken = await prompt("Cloudflare API token (Workers Scripts Edit, AI Gateway Edit): ");
-	const workerName = flagName ?? ((await prompt(`Worker name - team rule iris-lite-<person>-<thing> [${DEFAULT_WORKER_NAME}]: `)).trim() || DEFAULT_WORKER_NAME);
+	// The token usually sees exactly one account. Ask only when it does not, or will not say.
+	const accounts = await cf.listAccounts(apiToken).catch(() => []);
+	const accountId = accounts.length === 1 ? accounts[0].id : (await prompt("Cloudflare account id: ")).trim();
+	const workerName = flagName ?? DEFAULT_WORKER_NAME;
 	if (!WORKER_NAME_RE.test(workerName)) throw new Error(`invalid Worker name "${workerName}" - use lowercase letters, digits and dashes, at most 63 characters`);
 	// Right after the name is validated, so a refused name wastes no further input. The installer cannot tell its own
 	// earlier Worker from somebody else's under the same name, so every existing Worker needs a yes.
@@ -84,7 +86,7 @@ export async function runInstall({ prompt, cf, wrangler, claim, log, dryRun = fa
 	if (createBot && !irisBot) throw new Error("a Telegram bot token is required");
 	// A dry run must not create a real bot.
 	if (createBot && dryRun) log("--dry-run: would create a new bot with the Iris Bot");
-	const telegramBotToken = typedToken || (createBot && !dryRun ? await irisBot.createBotWithIrisBot({ prompt, log }) : undefined);
+	const telegramBotToken = typedToken || (createBot && !dryRun ? await irisBot.createBotWithIrisBot({ log }) : undefined);
 	// Before anything is stored: a typo on a re-run would otherwise replace the working token and silence the bot.
 	if (telegramBotToken) await claim.checkBotToken(telegramBotToken);
 
