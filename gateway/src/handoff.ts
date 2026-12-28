@@ -5,9 +5,9 @@ import type { ManagerBot } from "./telegram";
  * Hands a new bot's token to whoever asked for the bot, for an installer that runs on the customer's own machine:
  * 1. the installer asks for a bot (`create`) and shows the person the link, 2. the person taps Create in Telegram,
  * 3. Telegram tells us (`onManagedBot`) and we fetch the token, 4. the installer picks it up once (`pickup`).
- * The manager bot's own token never leaves the gateway. The bot token is held in memory only until it is picked up or expires.
+ * The manager bot's own token never leaves the gateway. A customer's bot token is never stored: it is fetched at pickup.
  */
-export type RequestStatus = "waiting" | "ready" | "failed";
+export type RequestStatus = "waiting" | "ready";
 
 export interface BotRequest {
 	id: string;
@@ -15,7 +15,8 @@ export interface BotRequest {
 	name: string;
 	secretHash: string;
 	status: RequestStatus;
-	botToken?: string;
+	/** Set once Telegram says the bot exists. */
+	botId?: number;
 	expiresAt: number;
 }
 
@@ -28,6 +29,8 @@ const urlSafe = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).repla
 
 export class BotHandoff {
 	readonly #requests = new Map<string, BotRequest>();
+	/** Usernames a create() is still working on, so two calls at once cannot both get one. */
+	readonly #pending = new Set<string>();
 
 	constructor(
 		private readonly deps: { managerUsername: string; manager: Pick<ManagerBot, "getManagedBotToken">; usernameTaken?: (username: string) => Promise<boolean>; now?: () => number; ttlMs?: number; maxLive?: number; log?: (line: string) => void },
@@ -55,14 +58,22 @@ export class BotHandoff {
 		const chosen = (input.botUsername ?? "").trim().replace(/^@/, "").toLowerCase();
 		if (chosen && !BOT_USERNAME.test(chosen)) return { ok: false, status: 400, error: "bot username must be 5 to 32 characters of a-z, 0-9 and underscores, and end in bot" };
 		const pickRandom = () => `iris_${[...randomBytes(6)].map((b) => (b % 36).toString(36)).join("")}_bot`;
-		const reserved = (username: string) => [...this.#requests.values()].some((r) => r.botUsername === username);
+		const reserved = (username: string) => this.#pending.has(username) || [...this.#requests.values()].some((r) => r.botUsername === username);
+		const taken = { ok: false as const, status: 409, error: `@${chosen} is already taken on Telegram - choose another username` };
 		let botUsername = chosen || pickRandom();
 		if (!chosen) for (let i = 0; i < 5 && (reserved(botUsername) || (await this.#taken(botUsername))); i++) botUsername = pickRandom();
-		if (chosen && (reserved(chosen) || (await this.#taken(chosen)))) return { ok: false, status: 409, error: `@${chosen} is already taken on Telegram - choose another username` };
+		if (chosen && reserved(chosen)) return taken;
+		// Reserved before the first await below.
+		this.#pending.add(botUsername);
+		if (chosen && (await this.#taken(chosen))) {
+			this.#pending.delete(chosen);
+			return taken;
+		}
 
 		const pickupSecret = urlSafe(randomBytes(32));
 		const request: BotRequest = { id: crypto.randomUUID(), botUsername, name, secretHash: await sha256(pickupSecret), status: "waiting", expiresAt: this.#now() + (this.deps.ttlMs ?? 15 * 60_000) };
 		this.#requests.set(request.id, request);
+		this.#pending.delete(botUsername);
 		return { ok: true, id: request.id, pickupSecret, botUsername, createLink: `https://t.me/newbot/${this.deps.managerUsername}/${botUsername}?name=${encodeURIComponent(name)}` };
 	}
 
@@ -77,29 +88,30 @@ export class BotHandoff {
 	}
 
 	/** Telegram says someone created a bot. Only a bot we reserved a username for counts; anything else is ignored. */
-	async onManagedBot(bot: { id: number; username?: string }): Promise<void> {
+	onManagedBot(bot: { id: number; username?: string }): void {
 		this.#sweep();
 		const request = [...this.#requests.values()].find((r) => r.botUsername === bot.username?.toLowerCase() && r.status === "waiting");
 		if (!request) return this.#log(`managed_bot for an unknown or finished request (${bot.username ?? "no username"}): ignored`);
-		try {
-			request.botToken = await this.deps.manager.getManagedBotToken(bot.id);
-			request.status = "ready";
-		} catch (error) {
-			request.status = "failed";
-			this.#log(`fetching the token for request ${request.id} failed: ${(error as Error).message}`);
-		}
+		request.botId = bot.id;
+		request.status = "ready";
 	}
 
-	/** The one pickup. A ready token is returned once and then forgotten. */
+	/** The one pickup: the token is fetched from Telegram now, returned once, and never stored. */
 	async pickup(id: string, secret: string): Promise<{ code: number; body: { status?: RequestStatus; botToken?: string; error?: string } }> {
 		this.#sweep();
+		const hash = await sha256(secret);
 		const request = this.#requests.get(id);
-		if (!request || !safeEqual(await sha256(secret), request.secretHash)) return { code: 404, body: { error: "unknown or expired request" } };
-		if (request.status === "ready") {
-			this.#requests.delete(id);
-			return { code: 200, body: { status: "ready", botToken: request.botToken } };
+		if (!request || !safeEqual(hash, request.secretHash)) return { code: 404, body: { error: "unknown or expired request" } };
+		if (request.status !== "ready") return { code: 200, body: { status: request.status } };
+		// Removed before the fetch, so a second pickup at the same moment gets nothing.
+		this.#requests.delete(id);
+		try {
+			return { code: 200, body: { status: "ready", botToken: await this.deps.manager.getManagedBotToken(request.botId!) } };
+		} catch (error) {
+			this.#requests.set(id, request); // the installer polls again
+			this.#log(`fetching the token for request ${id} failed: ${(error as Error).message}`);
+			return { code: 200, body: { status: "waiting" } };
 		}
-		return { code: 200, body: { status: request.status } };
 	}
 }
 

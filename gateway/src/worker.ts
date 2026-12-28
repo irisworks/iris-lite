@@ -51,7 +51,7 @@ export class GatewayState {
 		let response: Response | undefined;
 		if (pathname === "/telegram/webhook") {
 			const update = (await request.json().catch(() => ({}))) as { managed_bot?: { bot?: { id: number; username?: string } } };
-			if (update.managed_bot?.bot) await this.#handoff.onManagedBot(update.managed_bot.bot);
+			if (update.managed_bot?.bot) this.#handoff.onManagedBot(update.managed_bot.bot);
 			response = Response.json({ ok: true });
 		} else {
 			response = await handoffRoutes(this.#handoff)(request);

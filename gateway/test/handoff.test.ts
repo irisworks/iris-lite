@@ -28,6 +28,7 @@ describe("BotHandoff", () => {
 
 		expect((await handoff.pickup(made.id, made.pickupSecret)).body).toEqual({ status: "waiting" });
 		await handoff.onManagedBot({ id: 7, username: "Acme_Iris_Bot" });
+		expect(JSON.stringify(handoff.export())).not.toContain("CUSTOMER_TOKEN"); // never stored
 		expect(await handoff.pickup(made.id, made.pickupSecret)).toEqual({ code: 200, body: { status: "ready", botToken: "222:CUSTOMER_TOKEN" } });
 		expect((await handoff.pickup(made.id, made.pickupSecret)).code).toBe(404);
 	});
@@ -59,12 +60,20 @@ describe("BotHandoff", () => {
 		expect((await handoff.pickup(made.id, made.pickupSecret)).code).toBe(404);
 	});
 
-	it("reports a failed token fetch without leaking details", async () => {
-		const { handoff } = setup({ tokenFails: true });
+	it("lets the installer poll again when the token fetch fails", async () => {
+		let calls = 0;
+		const handoff = new BotHandoff({ managerUsername: "m", manager: { getManagedBotToken: async () => { if (++calls === 1) throw new Error("telegram down"); return "t"; } } });
 		const made = await handoff.create({ botUsername: "acme_iris_bot" });
 		if (!made.ok) throw new Error(made.error);
-		await handoff.onManagedBot({ id: 7, username: "acme_iris_bot" });
-		expect((await handoff.pickup(made.id, made.pickupSecret)).body).toEqual({ status: "failed" });
+		handoff.onManagedBot({ id: 7, username: "acme_iris_bot" });
+		expect((await handoff.pickup(made.id, made.pickupSecret)).body).toEqual({ status: "waiting" });
+		expect((await handoff.pickup(made.id, made.pickupSecret)).body).toEqual({ status: "ready", botToken: "t" });
+	});
+
+	it("gives one username to only one of two requests made at the same moment", async () => {
+		const { handoff } = setup();
+		const [a, b] = await Promise.all([handoff.create({ botUsername: "acme_iris_bot" }), handoff.create({ botUsername: "acme_iris_bot" })]);
+		expect([a.ok, b.ok].sort()).toEqual([false, true]);
 	});
 
 	it("rejects an invalid or taken username", async () => {
@@ -108,7 +117,7 @@ describe("BotHandoff persistence and limits", () => {
 
 		const restored = new BotHandoff({ managerUsername: "iris_manager_bot", manager: { getManagedBotToken: async () => "x" }, now: () => 1_000_000 });
 		restored.import(JSON.parse(JSON.stringify(handoff.export())));
-		expect((await restored.pickup(made.id, made.pickupSecret)).body).toEqual({ status: "ready", botToken: "222:CUSTOMER_TOKEN" });
+		expect((await restored.pickup(made.id, made.pickupSecret)).body).toEqual({ status: "ready", botToken: "x" });
 	});
 
 	it("refuses new requests when too many are waiting", async () => {
