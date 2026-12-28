@@ -9,6 +9,7 @@
 
 ### Added
 
+- The Deploy button's deploy step (`template/scripts/deploy.mjs`) now works on a Cloudflare Free account. If Cloudflare refuses the deploy because the `browser` and `worker_loaders` bindings need the Workers Paid plan (error code 10195), it deploys again from a temporary copy of `wrangler.jsonc` without those two bindings, so the browser and run-code tools are off and everything else works. Any other deploy error still fails the build, and on a Paid account nothing changes.
 - The Worker's main address shows a welcome page with a **Finish setup** button, and `/setup` shows which step you are on.
 - A bot created through the Iris Bot needs no Start link: whoever tapped **Create** is made its owner (`POST /telegram/claim` with `{ ownerId }`). The bot answers a plain `/start` with a welcome.
 - `/setup` can create your Telegram bot (no BotFather) and set the model. The bot token it gets is stored as the secret `TELEGRAM-BOT-TOKEN`; a `TELEGRAM_BOT_TOKEN` variable still wins. `IRIS_ENCRYPTION_KEY` is now optional: without it the key is derived from `IRIS_API_TOKEN`, so changing that token makes stored secrets unreadable.
