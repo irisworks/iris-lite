@@ -33,6 +33,8 @@ export class BotHandoff {
 	readonly #requests = new Map<string, BotRequest>();
 	/** Usernames a create() is still working on, so two calls at once cannot both get one. */
 	readonly #pending = new Set<string>();
+	// shortcut: every bot ever handed out, in one stored value; split it past about 100,000 bots.
+	readonly #issued = new Set<number>();
 
 	constructor(
 		private readonly deps: { managerUsername: string; manager: Pick<ManagerBot, "getManagedBotToken">; usernameTaken?: (username: string) => Promise<boolean>; now?: () => number; ttlMs?: number; maxLive?: number; log?: (line: string) => void },
@@ -41,11 +43,12 @@ export class BotHandoff {
 	#now = () => (this.deps.now ?? Date.now)();
 	#log = (line: string) => (this.deps.log ?? (() => {}))(line);
 
-	async #taken(username: string): Promise<boolean> {
+	/** `undefined` when Telegram could not be asked. */
+	async #taken(username: string): Promise<boolean | undefined> {
 		try {
 			return (await this.deps.usernameTaken?.(username)) === true;
 		} catch {
-			return false; // can't check: let Telegram decide at the Create box
+			return undefined;
 		}
 	}
 
@@ -67,9 +70,13 @@ export class BotHandoff {
 		if (chosen && reserved(chosen)) return taken;
 		// Reserved before the first await below.
 		this.#pending.add(botUsername);
-		if (chosen && (await this.#taken(chosen))) {
-			this.#pending.delete(chosen);
-			return taken;
+		if (chosen) {
+			const used = await this.#taken(chosen);
+			if (used !== false) {
+				this.#pending.delete(chosen);
+				// Unchecked counts as refused: the name could be an existing bot, whose next token change would answer this request.
+				return used ? taken : { ok: false, status: 503, error: "that username cannot be checked right now - leave it empty to have one picked" };
+			}
 		}
 
 		const pickupSecret = urlSafe(randomBytes(32));
@@ -89,11 +96,22 @@ export class BotHandoff {
 		for (const entry of entries) this.#requests.set(entry.id, { ...entry });
 	}
 
+	exportIssued(): number[] {
+		return [...this.#issued];
+	}
+
+	importIssued(ids: number[]): void {
+		for (const id of ids) this.#issued.add(id);
+	}
+
 	/** Telegram says someone created a bot. Only a bot we reserved a username for counts; anything else is ignored. */
 	onManagedBot(bot: { id: number; username?: string }, ownerId?: number): void {
 		this.#sweep();
+		// Telegram sends the same update when a bot's token or owner changes, so a bot already handed out never matches again.
+		if (this.#issued.has(bot.id)) return this.#log(`managed_bot for a bot already handed out (${bot.username ?? "no username"}): ignored`);
 		const request = [...this.#requests.values()].find((r) => r.botUsername === bot.username?.toLowerCase() && r.status === "waiting");
 		if (!request) return this.#log(`managed_bot for an unknown or finished request (${bot.username ?? "no username"}): ignored`);
+		this.#issued.add(bot.id);
 		request.botId = bot.id;
 		request.ownerId = ownerId;
 		request.status = "ready";

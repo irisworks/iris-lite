@@ -34,7 +34,12 @@ export class GatewayState {
 			usernameTaken: telegramUsernameTaken(),
 			log: (line) => console.warn(line),
 		});
-		this.#ready = Promise.all([state.storage.get<BotRequest[]>("requests"), state.storage.get<Record<string, number[]>>("limits")]).then(([saved, limits]) => {
+		this.#ready = Promise.all([
+			state.storage.get<BotRequest[]>("requests"),
+			state.storage.get<Record<string, number[]>>("limits"),
+			state.storage.get<number[]>("issued"),
+		]).then(([saved, limits, issued]) => {
+			if (issued) this.#handoff.importIssued(issued);
 			if (saved) this.#handoff.import(saved);
 			if (limits) this.#limiter.import(limits);
 		});
@@ -56,8 +61,12 @@ export class GatewayState {
 		} else {
 			response = await handoffRoutes(this.#handoff)(request);
 		}
-		await this.state.storage.put("requests", this.#handoff.export());
-		await this.state.storage.put("limits", this.#limiter.export());
+		// Started with no await between them, so they are saved together: "issued" must never be saved without its request.
+		await Promise.all([
+			this.state.storage.put("requests", this.#handoff.export()),
+			this.state.storage.put("issued", this.#handoff.exportIssued()),
+			this.state.storage.put("limits", this.#limiter.export()),
+		]);
 		return response ?? Response.json({ error: "not_found" }, { status: 404 });
 	}
 }
