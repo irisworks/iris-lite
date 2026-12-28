@@ -1,5 +1,5 @@
 // Rate limits for the public gateway. A sliding log per key: every hit is remembered for as long as the longest
-// window, so "5 per minute and 20 per hour" is exact, not approximate. State is plain data so the Durable Object
+// window, so "5 per minute and 10 per day" is exact, not approximate. State is plain data so the Durable Object
 // can save it and survive a restart.
 export interface Rule {
 	limit: number;
@@ -8,14 +8,13 @@ export interface Rule {
 export type Verdict = { ok: true } | { ok: false; retryAfterSec: number };
 
 const MINUTE = 60_000;
-const HOUR = 60 * MINUTE;
-const DAY = 24 * HOUR;
+const DAY = 24 * 60 * MINUTE;
 
 // Creating a bot is the expensive, abusable call, so it is the strictest. Polling for the token is cheap but
 // still bounded (the installer polls every 3 seconds, about 20 a minute).
 export const CREATE_RULES: Rule[] = [
 	{ limit: 5, windowMs: MINUTE },
-	{ limit: 20, windowMs: HOUR },
+	{ limit: 10, windowMs: DAY }, // so filling the gateway-wide cap takes at least 20 addresses
 ];
 export const POLL_RULES: Rule[] = [{ limit: 60, windowMs: MINUTE }];
 // One cap for the whole gateway, so a spread-out attack still cannot drain the Iris Bot's allowance.

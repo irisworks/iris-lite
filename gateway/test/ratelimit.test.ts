@@ -26,10 +26,10 @@ describe("RateLimiter", () => {
 		expect(guard(l, "POST", "/bot-requests", "1.1.1.1").ok).toBe(true);
 	});
 
-	it("also enforces the hourly cap of 20 per address", () => {
+	it("also enforces the daily cap of 10 per address", () => {
 		const c = clock();
 		const l = new RateLimiter(c.now);
-		for (let i = 0; i < 20; i++) {
+		for (let i = 0; i < 10; i++) {
 			expect(guard(l, "POST", "/bot-requests", "2.2.2.2").ok).toBe(true);
 			c.advance(61_000); // stays under the per-minute rule
 		}
