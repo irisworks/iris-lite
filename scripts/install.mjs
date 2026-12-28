@@ -80,7 +80,10 @@ export async function runInstall({ prompt, cf, wrangler, claim, log, dryRun = fa
 	const existingSecrets = await wrangler.listSecrets(accountId, apiToken, workerName);
 
 	// A BotFather token, or Enter: keep the bot an earlier run set up, else have the Iris gateway create one.
-	const hasBot = existingSecrets.has("TELEGRAM_BOT_TOKEN");
+	// A Worker with a token but no encryption key was set up by the Deploy button and /setup: its bot token is saved inside
+	// the Worker, and its key is derived from IRIS_API_TOKEN. A new key here would make everything it stored unreadable.
+	const fromSetupPage = existingSecrets.has("IRIS_API_TOKEN") && !existingSecrets.has("IRIS_ENCRYPTION_KEY");
+	const hasBot = existingSecrets.has("TELEGRAM_BOT_TOKEN") || fromSetupPage;
 	const typedToken = (await prompt(`Telegram bot token from @BotFather - or press Enter to ${hasBot ? "keep the current bot" : "create your bot with the Iris Bot instead"}: `)).trim();
 	const createBot = !typedToken && !hasBot;
 	if (createBot && !irisBot) throw new Error("a Telegram bot token is required");
@@ -101,7 +104,7 @@ export async function runInstall({ prompt, cf, wrangler, claim, log, dryRun = fa
 	// either on a re-run would make every secret already encrypted under the old key
 	// unreadable, and would invalidate the bearer token every existing client holds.
 	const newApiToken = existingSecrets.has("IRIS_API_TOKEN") ? undefined : generateApiToken();
-	const newEncryptionKey = existingSecrets.has("IRIS_ENCRYPTION_KEY") ? undefined : generateEncryptionKey();
+	const newEncryptionKey = existingSecrets.has("IRIS_ENCRYPTION_KEY") || fromSetupPage ? undefined : generateEncryptionKey();
 
 	// Printed immediately, not "at the end": Cloudflare secrets are write-only, so once
 	// wrangler.bulkSecrets below sets one, there is no way to ever read it back. A real

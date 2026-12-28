@@ -427,3 +427,15 @@ describe("runInstall and the Iris Bot", () => {
 		expect(wrangler.bulkSecrets.mock.calls[0]![0]).not.toHaveProperty("TELEGRAM_BOT_TOKEN");
 	});
 });
+
+describe("runInstall on a Worker set up from /setup", () => {
+	it("keeps its bot and does not add an encryption key", async () => {
+		const irisBot = { createBotWithIrisBot: vi.fn() };
+		const wrangler = fakeWrangler(["IRIS_API_TOKEN"]);
+		await runInstall({ prompt: fakePrompt(["cf-tok-1", "", "", "", ""]).prompt, cf: fakeCf({ id: "iris-lite" }), wrangler, claim: fakeClaim(), log: vi.fn(), irisBot });
+		expect(irisBot.createBotWithIrisBot).not.toHaveBeenCalled();
+		const secrets = wrangler.bulkSecrets.mock.calls[0]![0];
+		expect(secrets).not.toHaveProperty("IRIS_ENCRYPTION_KEY");
+		expect(secrets).not.toHaveProperty("TELEGRAM_BOT_TOKEN");
+	});
+});
