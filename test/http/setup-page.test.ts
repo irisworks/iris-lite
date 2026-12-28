@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { setupPage } from "../../src/http/setup-page";
+import { setupPage, welcomePage } from "../../src/http/setup-page";
 
 describe("setupPage", () => {
 	it("serves an HTML page that drives /telegram/claim and /setup/status", async () => {
@@ -55,5 +55,14 @@ describe("setupPage", () => {
 		const page = setupPage("https://gw.example.com/path");
 		expect(page.headers.get("Content-Security-Policy")).toContain("connect-src 'self' https://gw.example.com;");
 		expect(await page.text()).toContain('const GATEWAY = "https://gw.example.com";');
+	});
+});
+
+describe("welcomePage", () => {
+	it("says what to do next and links to /setup, with no script", async () => {
+		const body = await welcomePage().text();
+		expect(body).toContain("Next:");
+		expect(body).toContain('href="/setup"');
+		expect(body).not.toContain("<script");
 	});
 });

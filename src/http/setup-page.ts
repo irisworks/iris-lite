@@ -27,6 +27,34 @@ export function setupPage(gatewayUrl?: string): Response {
 	});
 }
 
+/** `GET /`: says the deploy worked and what to do next. Static, with no script. */
+export function welcomePage(): Response {
+	const nonce = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
+	return new Response(
+		`<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Iris is deployed</title>
+<style nonce="${nonce}">
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 32rem; margin: 3rem auto; padding: 0 1rem; color: #1a1a1a; }
+  a { display: inline-block; padding: 0.7rem 1.4rem; background: #2563eb; color: #fff; border-radius: 0.4rem; text-decoration: none; }
+</style></head>
+<body>
+<h1>Your Iris is deployed</h1>
+<p><b>Next:</b> create your Telegram bot and connect it. Have the password (<code>IRIS_API_TOKEN</code>) you chose at deploy time ready.</p>
+<p><a href="/setup">Finish setup</a></p>
+</body></html>`,
+		{
+			headers: {
+				"Content-Type": "text/html; charset=utf-8",
+				"Content-Security-Policy": `default-src 'none'; style-src 'nonce-${nonce}'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
+				"X-Frame-Options": "DENY",
+				"X-Content-Type-Options": "nosniff",
+				"Referrer-Policy": "no-referrer",
+				"Cache-Control": "no-store",
+			},
+		},
+	);
+}
+
 const html = (nonce: string, gateway: string) => `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -41,10 +69,17 @@ const html = (nonce: string, gateway: string) => `<!DOCTYPE html>
   .error { color: #b00020; }
   .done { color: #087f23; }
   #result { margin-top: 1.5rem; }
+  #steps li { color: #777; }
+  #steps li.now { color: #1a1a1a; font-weight: 600; }
 </style>
 </head>
 <body>
 <h1>Set up your Iris</h1>
+<ol id="steps">
+  <li class="now">Enter your password</li>
+  <li>Create your Telegram bot</li>
+  <li>Press Start in Telegram</li>
+</ol>
 <p>Paste the <code>IRIS_API_TOKEN</code> you chose at deploy time.</p>
 <form id="f">
   <label for="token">IRIS_API_TOKEN</label>
@@ -108,7 +143,10 @@ function showLink(text, link) {
 
 let poll;
 let current;
+// Highlights step n (1 to 3); 4 means all done.
+const step = (n) => document.querySelectorAll("#steps li").forEach((li, i) => { li.className = i === n - 1 ? "now" : ""; });
 async function claim(token) {
+  step(3);
   const { link } = await api("/telegram/claim", token, { method: "POST" });
   if (!showLink("Open this link in Telegram and press Start to finish:", link)) return;
   const waiting = document.createElement("p");
@@ -120,6 +158,7 @@ async function claim(token) {
       const s = await api("/setup/status", token);
       if (s.telegram.owner === "claimed") {
         clearInterval(poll);
+        step(4);
         waiting.className = "done";
         waiting.textContent = "All set! Send your bot a message. This page can be closed.";
       }
@@ -171,9 +210,13 @@ form.addEventListener("submit", async (e) => {
   create.hidden = true;
   try {
     const status = await api("/setup/status", token);
-    if (status.telegram.owner === "claimed") return note("done", "Already set up. This page can be closed.");
+    if (status.telegram.owner === "claimed") {
+      step(4);
+      return note("done", "Already set up. This page can be closed.");
+    }
     if (status.telegram.tokenSet) return await claim(token);
     result.replaceChildren();
+    step(2);
     // Starts on the model in use, so leaving it alone changes nothing (one not listed here shows as blank).
     current = status.model.provider;
     document.getElementById("provider").value = current;

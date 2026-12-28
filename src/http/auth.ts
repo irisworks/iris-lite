@@ -8,7 +8,8 @@ import { secretMatches } from "../secrets/secret-matches";
 // the browser (POST /telegram/claim, GET /setup/status) still go through this
 // same gate, with the user pasting their own token into the page's form.
 // /browser/setup checks its own one-time token on every change (see browser-setup.ts).
-const OPEN_PATHS = new Set(["/health", "/telegram/webhook", "/setup", "/browser/setup"]);
+// / is a static welcome page pointing at /setup: it is where the Deploy button's "Visit" link lands.
+const OPEN_PATHS = new Set(["/", "/health", "/telegram/webhook", "/setup", "/browser/setup"]);
 
 // Case-sensitive on purpose (IRIS-309): a lowercase "bearer" is refused even with the right
 // token, by design - stricter than the Authorization header spec allows.
