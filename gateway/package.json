@@ -1,0 +1,21 @@
+{
+	"name": "iris-gateway",
+	"version": "0.0.0",
+	"private": true,
+	"type": "module",
+	"description": "The Iris Bot gateway: a Telegram manager bot that lets a customer create their own bot without BotFather. It hands over the new bot's token once, then forgets it.",
+	"scripts": {
+		"typecheck": "tsc --noEmit",
+		"test": "vitest run",
+		"deploy": "wrangler deploy"
+	},
+	"devDependencies": {
+		"@types/jsdom": "^30.0.0",
+		"@types/node": "^26.6.12",
+		"jsdom": "^31.3.0",
+		"tsx": "^4.23.16",
+		"typescript": "^5.9.3",
+		"vitest": "^5.1.2",
+		"wrangler": "^4.0.0"
+	}
+}

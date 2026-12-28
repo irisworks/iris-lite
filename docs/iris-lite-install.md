@@ -48,7 +48,8 @@ Cloudflare account to a claimed Telegram bot.
   with no BotFather: the script asks the Iris gateway for a bot named
   "Iris Lite" (the gateway picks the username), prints a Telegram link, and waits
   while you tap **Create**. The gateway hands the new bot's token to the script
-  once, and deletes it after that or after 15 minutes. Leave the name and
+  once and never stores it; the request expires after 15 minutes. Tap only the
+  link your own installer printed: whoever made a link receives that bot's token. Leave the name and
   username as they are in Telegram's create box: if you change them, the bot is
   not recognised, and the script gives up after 3 minutes. If a bot was created but setup failed, copy its token from
   BotFather (`/mybots`) and paste it on the next run. On a re-run, Enter keeps
