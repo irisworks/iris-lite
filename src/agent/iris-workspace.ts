@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { encryptionKey } from "../secrets/platform-keys";
 import { secretMatches } from "../secrets/secret-matches";
 import { BROWSER_PROFILE_SETTING, createBrowserProfile } from "../tools/browser-use";
 import type { BrowserName, SiteList } from "../tools/browser-router";
@@ -69,7 +70,7 @@ export class IrisWorkspace extends DurableObject<Env> {
 		// Seeds once: after this the row exists, even if the agent later empties it.
 		ctx.storage.sql.exec("INSERT OR IGNORE INTO memory VALUES ('global', '', ?, ?)", GLOBAL_MEMORY_SEED, Date.now());
 		this.#sessions = new SessionRegistry(ctx.storage.sql);
-		this.#secrets = new SecretStore(ctx.storage.sql, env.IRIS_ENCRYPTION_KEY);
+		this.#secrets = new SecretStore(ctx.storage.sql, encryptionKey(env));
 		this.#mcpServers = new McpServerStore(ctx.storage.sql);
 	}
 

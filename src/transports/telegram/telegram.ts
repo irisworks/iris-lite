@@ -2,6 +2,7 @@ import { withReplyContext, type TgMessage, type TgUpdate } from "@irisworks/iris
 import { readCapped } from "../../http/body";
 import type { Env } from "../../env";
 import { errorResponse } from "../../http/errors";
+import { telegramBotToken } from "../../secrets/platform-keys";
 import { secretMatches } from "../../secrets/secret-matches";
 import { attachmentOf } from "./telegram-attachments";
 import { callTelegram } from "./telegram-reply";
@@ -101,7 +102,7 @@ async function answerTap(env: Env, tap: CallbackQuery, operationId: string): Pro
 	const name = message && conversationName(message);
 	if (!name || (data !== "yes" && data !== "no")) return;
 	const accepted = await env.IRIS_CHANNEL.getByName(name).respondToApproval(data, message.message_id, operationId);
-	const token = env.TELEGRAM_BOT_TOKEN;
+	const token = await telegramBotToken(env);
 	if (!token) return;
 	const api = { token, attempts: 1 };
 	const text = accepted ? (data === "yes" ? "Approved" : "Denied") : "This request is no longer waiting";

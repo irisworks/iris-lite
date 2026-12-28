@@ -2,6 +2,7 @@ import { Buffer } from "node:buffer";
 import pkg from "../../package.json";
 import type { Env } from "../env";
 import { errorResponse } from "./errors";
+import { telegramBotToken } from "../secrets/platform-keys";
 import { getLatestVersion } from "../tools/npm-registry";
 import { callTelegram } from "../transports/telegram/telegram-api";
 import { TELEGRAM_OWNER_SETTING } from "../transports/telegram/telegram-claim";
@@ -24,7 +25,7 @@ export async function telegramClaim(request: Request, env: Env, id: string): Pro
 		return Response.json({ owner: "unclaimed" });
 	}
 	if (request.method !== "POST") return errorResponse(405, "method_not_allowed", "use POST or DELETE", id);
-	const botToken = env.TELEGRAM_BOT_TOKEN;
+	const botToken = await telegramBotToken(env);
 	if (!botToken) return errorResponse(409, "not_configured", "TELEGRAM_BOT_TOKEN is not set", id);
 
 	try {
@@ -79,7 +80,7 @@ export async function setupStatus(request: Request, env: Env, id: string): Promi
 		version: pkg.version,
 		latestVersion,
 		model: { provider, keySource },
-		telegram: { tokenSet: Boolean(env.TELEGRAM_BOT_TOKEN), webhookSet: Boolean(webhook), owner: owner ? "claimed" : "unclaimed" },
+		telegram: { tokenSet: Boolean(await telegramBotToken(env)), webhookSet: Boolean(webhook), owner: owner ? "claimed" : "unclaimed" },
 		secrets: { undecryptable: secrets.filter((secret) => !secret.decryptable).length },
 	});
 }

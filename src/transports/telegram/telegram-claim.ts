@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { TgMessage } from "@irisworks/iris-runtime/telegram-format";
 import { TelegramClaimCore } from "@irisworks/iris-runtime/telegram-claim-core";
 import type { Env } from "../../env";
+import { telegramBotToken } from "../../secrets/platform-keys";
 import { callTelegram } from "./telegram-api";
 
 /** Who owns the bot, as the claim API stores it in the workspace's settings: `{ userId, chatId, username? }`. */
@@ -82,9 +83,10 @@ export async function claimFromMessage(env: Env, message: TgMessage): Promise<bo
 	if (!token || message.chat.type !== "private" || !message.from) return false;
 	const owner: TelegramOwner = { userId: message.from.id, chatId: message.chat.id, ...(message.from.username ? { username: message.from.username } : {}) };
 	if (!(await env.IRIS_WORKSPACE.getByName("workspace").claimTelegram(token, owner))) return false;
-	if (env.TELEGRAM_BOT_TOKEN) {
+	const botToken = await telegramBotToken(env);
+	if (botToken) {
 		// Claimed already: a failed confirmation must not undo it or make Telegram retry the update.
-		await callTelegram(env.TELEGRAM_BOT_TOKEN, "sendMessage", { chat_id: owner.chatId, text: "You are now the owner of this Iris. Send me a message to get started." }).catch((error) =>
+		await callTelegram(botToken, "sendMessage", { chat_id: owner.chatId, text: "You are now the owner of this Iris. Send me a message to get started." }).catch((error) =>
 			console.error("telegram claim confirmation failed", error instanceof Error ? error.message : error),
 		);
 	}
