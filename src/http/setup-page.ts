@@ -145,9 +145,14 @@ let poll;
 let current;
 // Highlights step n (1 to 3); 4 means all done.
 const step = (n) => document.querySelectorAll("#steps li").forEach((li, i) => { li.className = i === n - 1 ? "now" : ""; });
-async function claim(token) {
+async function claim(token, ownerId) {
   step(3);
-  const { link } = await api("/telegram/claim", token, { method: "POST" });
+  const claimed = await api("/telegram/claim", token, ownerId ? json("POST", { ownerId }) : { method: "POST" });
+  if (claimed.owner === "claimed") {
+    if (showLink("All set! You are the owner. Open your bot and press Start:", claimed.link)) step(4);
+    return;
+  }
+  const { link } = claimed;
   if (!showLink("Open this link in Telegram and press Start to finish:", link)) return;
   const waiting = document.createElement("p");
   waiting.id = "poll";
@@ -175,7 +180,7 @@ async function createBot(token) {
   const res = await fetch(GATEWAY + "/bot-requests", json("POST", { name: "Iris Lite" }));
   const made = await res.json();
   if (!res.ok) throw new Error(made.error || "The bot could not be requested.");
-  if (!showLink("Open this link in Telegram and tap Create. Do not change the name or username. Then come back here.", made.createLink)) return;
+  if (!showLink("Open this link, tap Create (do not change the name or username), then COME BACK TO THIS TAB to finish.", made.createLink)) return;
   for (let i = 0; i < 200; i++) {
     await sleep(3000);
     let r, body;
@@ -196,7 +201,7 @@ async function createBot(token) {
       }
     }
     create.hidden = true;
-    await claim(token);
+    await claim(token, body.ownerId);
     return;
   }
   throw new Error("Timed out waiting for Create. Click Create my bot again.");

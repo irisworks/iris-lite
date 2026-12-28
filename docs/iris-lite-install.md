@@ -77,7 +77,9 @@ Cloudflare account to a claimed Telegram bot.
   and runs their migrations.
 - Claims the Telegram bot and prints the `t.me` link as a scannable
   terminal QR code, retrying briefly past the short delay a brand-new
-  Worker can take to go live, then waits until it is claimed.
+  Worker can take to go live, then waits until it is claimed. A bot created
+  through the Iris Bot skips this: whoever tapped **Create** is already its
+  owner, so the script prints the bot's own link and does not wait.
   On a re-run `IRIS_API_TOKEN` already exists and cannot be read back, so the
   script asks for it (optional, press Enter to skip) and, if given, checks the
   claim status and claims the same way. If you skip, it prints the exact

@@ -17,6 +17,8 @@ export interface BotRequest {
 	status: RequestStatus;
 	/** Set once Telegram says the bot exists. */
 	botId?: number;
+	/** The Telegram user who tapped Create: the installer makes them the bot's owner. */
+	ownerId?: number;
 	expiresAt: number;
 }
 
@@ -88,16 +90,17 @@ export class BotHandoff {
 	}
 
 	/** Telegram says someone created a bot. Only a bot we reserved a username for counts; anything else is ignored. */
-	onManagedBot(bot: { id: number; username?: string }): void {
+	onManagedBot(bot: { id: number; username?: string }, ownerId?: number): void {
 		this.#sweep();
 		const request = [...this.#requests.values()].find((r) => r.botUsername === bot.username?.toLowerCase() && r.status === "waiting");
 		if (!request) return this.#log(`managed_bot for an unknown or finished request (${bot.username ?? "no username"}): ignored`);
 		request.botId = bot.id;
+		request.ownerId = ownerId;
 		request.status = "ready";
 	}
 
 	/** The one pickup: the token is fetched from Telegram now, returned once, and never stored. */
-	async pickup(id: string, secret: string): Promise<{ code: number; body: { status?: RequestStatus; botToken?: string; error?: string } }> {
+	async pickup(id: string, secret: string): Promise<{ code: number; body: { status?: RequestStatus; botToken?: string; ownerId?: number; error?: string } }> {
 		this.#sweep();
 		const hash = await sha256(secret);
 		const request = this.#requests.get(id);
@@ -106,7 +109,7 @@ export class BotHandoff {
 		// Removed before the fetch, so a second pickup at the same moment gets nothing.
 		this.#requests.delete(id);
 		try {
-			return { code: 200, body: { status: "ready", botToken: await this.deps.manager.getManagedBotToken(request.botId!) } };
+			return { code: 200, body: { status: "ready", botToken: await this.deps.manager.getManagedBotToken(request.botId!), ownerId: request.ownerId } };
 		} catch (error) {
 			this.#requests.set(id, request); // the installer polls again
 			this.#log(`fetching the token for request ${id} failed: ${(error as Error).message}`);

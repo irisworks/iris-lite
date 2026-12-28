@@ -69,6 +69,14 @@ export async function telegramWebhook(request: Request, env: Env, id: string): P
 	const name = conversationName(message);
 	const text = (message.text ?? message.caption)?.trim();
 	const attachment = attachmentOf(message);
+	// The Start button of a bot the owner just created: a welcome, not a turn.
+	if (!attachment && /^\/start(?:@\w+)?$/.test(text ?? "")) {
+		const botToken = await telegramBotToken(env);
+		if (botToken) {
+			await callTelegram({ token: botToken, attempts: 1 }, "sendMessage", { chat_id: message.chat.id, message_thread_id: message.message_thread_id, text: "I'm Iris. Send me a message to get started." });
+		}
+		return ack();
+	}
 	if (!name || isClaimStart(text) || (!text && !attachment)) return ack();
 
 	// Register the chat (a repeat call only freshens it), so it is listed and DELETE /sessions/:id can wipe it.
