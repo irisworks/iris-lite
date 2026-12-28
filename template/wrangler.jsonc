@@ -1,6 +1,6 @@
 {
 	"$schema": "node_modules/wrangler/config-schema.json",
-	"name": "iris-lite",
+	"name": "iris-lite-saksham-btn",
 	"main": "src/index.ts",
 	"compatibility_date": "2026-12-11",
 	"compatibility_flags": ["nodejs_compat"],
