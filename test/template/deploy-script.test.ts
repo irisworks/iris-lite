@@ -53,6 +53,12 @@ describe.skipIf(process.platform === "win32")("template deploy script", () => {
 		expect(existsSync(join(dir, "wrangler.free.generated.json"))).toBe(false);
 	});
 
+	it("ends with the next step after a deploy that worked, and only then", () => {
+		expect(run("none").result.stdout).toContain("ONE MORE STEP");
+		expect(run("free-plan").result.stdout).toContain("ONE MORE STEP");
+		expect(run("other").result.stdout).not.toContain("ONE MORE STEP");
+	});
+
 	it("passes the caller's flags to both deploys", () => {
 		const { calls } = run("free-plan", ["--dry-run"]);
 		expect(calls).toEqual(["call: deploy --dry-run", "call: deploy -c wrangler.free.generated.json --dry-run"]);

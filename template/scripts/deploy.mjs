@@ -64,9 +64,18 @@ function stripJsonc(text) {
 	return out;
 }
 
+// The last thing in the build log, which is all the Deploy button shows when it finishes.
+function nextStep(output) {
+	const url = /https:\/\/[\w.-]+\.workers\.dev/.exec(output)?.[0] ?? "<your Worker's workers.dev address>";
+	console.log(`\n👉 ONE MORE STEP: open ${url}/setup\n   and enter the password you chose.\n`);
+}
+
 const args = process.argv.slice(2);
 const first = await wrangler(["deploy", ...args]);
-if (first.ok) process.exit(0);
+if (first.ok) {
+	nextStep(first.output);
+	process.exit(0);
+}
 if (!PAID_PLAN_ERROR.test(first.output)) process.exit(1);
 
 console.log("\nThis Cloudflare account is on the Free plan, and the browser and run-code tools need the Workers Paid plan.");
@@ -89,7 +98,9 @@ for (const section of [config, ...Object.values(config.env ?? {})]) {
 const generated = join(dirname(source), GENERATED_CONFIG);
 writeFileSync(generated, JSON.stringify(config, null, "\t"));
 try {
-	process.exitCode = (await wrangler(["deploy", "-c", generated, ...rest])).ok ? 0 : 1;
+	const retry = await wrangler(["deploy", "-c", generated, ...rest]);
+	if (retry.ok) nextStep(retry.output);
+	process.exitCode = retry.ok ? 0 : 1;
 } finally {
 	rmSync(generated, { force: true });
 }

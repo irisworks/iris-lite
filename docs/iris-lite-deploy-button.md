@@ -16,28 +16,27 @@ covers the button.
 2. **Choose where it goes.** You pick a GitHub account/org and a repo name.
    The button forks `template/` as the new repo's root - nothing
    else from this project comes with it.
-3. **Fill in the form.** Five fields, all required:
-   - `IRIS_API_TOKEN` - locks every route but `GET /health`. The form can't
-     generate one for you: run `openssl rand -base64 32` (or the one-liner
-     in the form's own description) and paste the result.
-   - `IRIS_ENCRYPTION_KEY` - encrypts stored secrets. Same idea:
-     `openssl rand -base64 32`.
-   - `TELEGRAM_BOT_TOKEN` - from [@BotFather](https://t.me/BotFather).
-   - `IRIS_MODEL_PROVIDER` - pre-filled `workers-ai`, which needs no key; change it to
-     `anthropic` or `openai` to use your own.
-   - `IRIS_MODEL_API_KEY` - your key for whichever provider you chose above.
-     Picked `workers-ai`? It's not used - type anything, the form still asks.
+3. **Fill in the form.** One field, `IRIS_API_TOKEN`: your Iris password. Choose a
+   strong one, or run `openssl rand -base64 32` and paste the result. Keep it: you
+   type it once more in step 5. Stored secrets are encrypted with a key derived
+   from it, so changing it later makes them unreadable.
 4. **Deploy.** Cloudflare builds and deploys the Worker, with its Durable
    Objects and migrations already wired up - nothing else to configure. On a
    Cloudflare Free account the browser and run-code tools are left out
    automatically, because they need the Workers Paid plan; the build log says so.
-5. **Claim the bot.** Open `https://<your-worker>.workers.dev/setup` in a
-   browser, paste the `IRIS_API_TOKEN` you generated in step 3, and click
-   **Claim**. The page shows a `t.me` link - open it in Telegram and send any
-   message. The page polls and tells you the moment it's claimed; close it
-   once it says so.
-6. **Talk to it.** Message your bot on Telegram. A later push to the repo
-   this created redeploys automatically, without losing the claim.
+5. **Finish setup.** The build log ends with your `.workers.dev/setup` address;
+   open it (or click **Visit** on the Worker's **Overview** page, then **Finish
+   setup**). Enter your password, optionally choose a model (the default,
+   `workers-ai`, needs no key), and click **Create my bot**. Tap **Create** in
+   Telegram, then **come back to the `/setup` tab**: it saves the bot's token and
+   makes you the owner.
+6. **Talk to it.** Open your new bot from that page, press **Start** and send a
+   message. A later push to the repo this created redeploys automatically,
+   without losing the setup.
+
+The Iris Bot that creates your bot stays its manager, so it can fetch the bot's
+token later. To use a BotFather bot instead, set the `TELEGRAM_BOT_TOKEN` secret
+on the Worker before step 5; `/setup` then shows a Start link.
 
 Something not working? [`GET /setup/status`](iris-lite.md) (same bearer
 token) reports what's configured and what's missing, in plain words.
