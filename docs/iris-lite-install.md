@@ -23,15 +23,17 @@ Cloudflare account to a claimed Telegram bot.
 
 - Sign in with a pasted Cloudflare API token (needs Workers Scripts Edit and
   AI Gateway Edit) - `wrangler login` is not required.
-- Asks for the Worker name (or takes `--name <worker>` and does not ask).
-  The default is `iris-lite-dev`; on a shared account use the team rule
+- Reads your account id from the token, and asks for it only if the token
+  shows more than one account or none.
+- Does not ask for a Worker name: it uses `iris-lite-dev`, or
+  `--name <worker>`. On a shared account use the team rule
   `iris-lite-<person>-<thing>`, so two people never replace each other's
   deploy. Lowercase letters, digits and dashes, at most 63 characters. The
   name is passed to every wrangler call (`secret list`, `secret bulk`,
   `deploy --name`), so `wrangler.jsonc` stays untouched. If a Worker with that
   name is already on the account, it asks before going on, every time (an
   upgrade of your own Worker or a replacement of someone else's look the same
-  to it), straight after the name and before the other questions. Later `wrangler` commands on a Worker with
+  to it), before the other questions. Later `wrangler` commands on a Worker with
   a custom name need `--name <worker>` too (for example
   `npx wrangler deploy --name <worker>` to upgrade, or
   `wrangler secret put <NAME> --name <worker>`), or they act on the name in
@@ -42,6 +44,22 @@ Cloudflare account to a claimed Telegram bot.
   wrong token stops it with "Telegram rejected this bot token" and changes
   nothing. If Telegram itself is down or rate limiting, it says to try again
   instead of calling the token wrong.
+  Press Enter at that question instead to create the bot with the **Iris Bot**,
+  with no BotFather: the script asks the Iris gateway for a bot named
+  "Iris Lite" (the gateway picks the username), prints a Telegram link, and waits
+  while you tap **Create**. The gateway hands the new bot's token to the script
+  once and never stores it; the request expires after 15 minutes. Tap only the
+  link your own installer printed: whoever made a link receives that bot's token. Leave the name and
+  username as they are in Telegram's create box: if you change them, the bot is
+  not recognised, and the script gives up after 3 minutes. If a bot was created but setup failed, copy its token from
+  BotFather (`/mybots`) and paste it on the next run. On a re-run, Enter keeps
+  the current bot. Only
+  the new bot's token passes through the gateway: your Cloudflare
+  token, `IRIS_API_TOKEN` and `IRIS_ENCRYPTION_KEY` never do. The gateway
+  limits each address to a few bot requests a minute, and the script says how
+  long to wait if you hit it. The gateway address is built in; set
+  `IRIS_GATEWAY_URL` to use a different one. Note that the Iris Bot manages the
+  bots it creates, so it can fetch such a bot's token again later.
 - Asks for a model provider (`workers-ai`, the default, `anthropic` or `openai`) with its
   key, and optionally a model id. The other providers (`azure-foundry`,
   `custom`, `amazon-bedrock`) are set after install: see
@@ -59,7 +77,9 @@ Cloudflare account to a claimed Telegram bot.
   and runs their migrations.
 - Claims the Telegram bot and prints the `t.me` link as a scannable
   terminal QR code, retrying briefly past the short delay a brand-new
-  Worker can take to go live, then waits until it is claimed.
+  Worker can take to go live, then waits until it is claimed. A bot created
+  through the Iris Bot skips this: whoever tapped **Create** is already its
+  owner, so the script prints the bot's own link and does not wait.
   On a re-run `IRIS_API_TOKEN` already exists and cannot be read back, so the
   script asks for it (optional, press Enter to skip) and, if given, checks the
   claim status and claims the same way. If you skip, it prints the exact

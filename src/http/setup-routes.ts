@@ -2,6 +2,7 @@ import { Buffer } from "node:buffer";
 import pkg from "../../package.json";
 import type { Env } from "../env";
 import { errorResponse } from "./errors";
+import { telegramBotToken } from "../secrets/platform-keys";
 import { getLatestVersion } from "../tools/npm-registry";
 import { callTelegram } from "../transports/telegram/telegram-api";
 import { TELEGRAM_OWNER_SETTING } from "../transports/telegram/telegram-claim";
@@ -24,8 +25,12 @@ export async function telegramClaim(request: Request, env: Env, id: string): Pro
 		return Response.json({ owner: "unclaimed" });
 	}
 	if (request.method !== "POST") return errorResponse(405, "method_not_allowed", "use POST or DELETE", id);
-	const botToken = env.TELEGRAM_BOT_TOKEN;
+	const botToken = await telegramBotToken(env);
 	if (!botToken) return errorResponse(409, "not_configured", "TELEGRAM_BOT_TOKEN is not set", id);
+
+	// `{ ownerId }`: the gateway saw who created the bot, so that user becomes the owner with no Start link.
+	const { ownerId } = ((await request.json().catch(() => null)) ?? {}) as { ownerId?: unknown };
+	if (ownerId !== undefined && !(Number.isSafeInteger(ownerId) && (ownerId as number) > 0)) return errorResponse(400, "bad_request", "ownerId must be a Telegram user id", id);
 
 	try {
 		// Not a second getMe round trip to tell which bot this is: a token is "<bot id>:<secret>". The name is asked once per bot.
@@ -55,7 +60,12 @@ export async function telegramClaim(request: Request, env: Env, id: string): Pro
 
 		const token = await ws.beginTelegramClaim();
 		if (!token) return alreadyClaimed();
-		return Response.json({ link: `https://t.me/${bot.username}?start=${token}` });
+		if (ownerId === undefined) return Response.json({ link: `https://t.me/${bot.username}?start=${token}` });
+		// A private chat's id is the user's own id.
+		if (!(await ws.claimTelegram(token, { userId: ownerId as number, chatId: ownerId as number }))) return alreadyClaimed();
+		// A Start pressed before this claim was ignored, so greet them now. It fails, harmlessly, if they have not pressed it yet.
+		await callTelegram(botToken, "sendMessage", { chat_id: ownerId, text: "You are now the owner of this Iris. Send me a message to get started." }).catch(() => {});
+		return Response.json({ owner: "claimed", link: `https://t.me/${bot.username}` });
 	} catch (error) {
 		return errorResponse(502, "telegram_error", error instanceof Error ? error.message : "Telegram call failed", id);
 	}
@@ -79,7 +89,7 @@ export async function setupStatus(request: Request, env: Env, id: string): Promi
 		version: pkg.version,
 		latestVersion,
 		model: { provider, keySource },
-		telegram: { tokenSet: Boolean(env.TELEGRAM_BOT_TOKEN), webhookSet: Boolean(webhook), owner: owner ? "claimed" : "unclaimed" },
+		telegram: { tokenSet: Boolean(await telegramBotToken(env)), webhookSet: Boolean(webhook), owner: owner ? "claimed" : "unclaimed" },
 		secrets: { undecryptable: secrets.filter((secret) => !secret.decryptable).length },
 	});
 }

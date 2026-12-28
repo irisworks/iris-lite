@@ -8,6 +8,7 @@ import { Browser, browserRun } from "agents/browser";
 import { browserTool } from "agents/browser/pi";
 import { webFetchTool } from "agents/webfetch/pi";
 import { webSearchTool } from "agents/websearch/pi";
+import { telegramBotToken } from "../secrets/platform-keys";
 import { mcpBridge } from "../mcp/mcp-bridge";
 import { PiHarness, type PiSubmitOptions } from "agents/harness/pi";
 import { Lifecycle } from "agents/lifecycle";
@@ -84,8 +85,17 @@ const titleOf = (text: string) => redactKnownSecrets(text).replace(/\s+/g, " ").
  * to the session that turn runs in, so every task uses the latest config.
  */
 export class IrisChannel extends DurableObject<Env> {
+	// shortcut: read once per wake, so a replaced bot reaches a running conversation only after it sleeps.
+	#storedBotToken: string | undefined;
+
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
+		if (!env.TELEGRAM_BOT_TOKEN) {
+			ctx.blockConcurrencyWhile(async () => {
+				// A failed read must not stop the conversation: it only goes without Telegram until the next wake.
+				this.#storedBotToken = await telegramBotToken(env).catch(() => undefined);
+			});
+		}
 		// The chat memory layer. Lives in this object, so deleting the conversation deletes it.
 		ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS iris_memory (content TEXT NOT NULL, updated_at INTEGER NOT NULL)");
 	}
@@ -494,10 +504,14 @@ export class IrisChannel extends DurableObject<Env> {
 		}
 	}
 
+	#botToken(): string | undefined {
+		return this.env.TELEGRAM_BOT_TOKEN || this.#storedBotToken;
+	}
+
 	// The Telegram sender for this conversation; undefined for any other transport, or before the bot token is set.
 	#replies(task = "1"): TelegramReplies | undefined {
 		const target = chatTarget(this.ctx.id.name);
-		const token = this.env.TELEGRAM_BOT_TOKEN;
+		const token = this.#botToken();
 		if (!target || !token || this.ctx.storage.kv.get<string>("transport") !== "telegram") return undefined;
 		registerSecretValue(token); // so a reply that echoes the token is masked
 		return new TelegramReplies({ token }, target, deliveredStore(this.ctx.storage.kv, task));
@@ -528,7 +542,7 @@ export class IrisChannel extends DurableObject<Env> {
 	): Promise<void> {
 		this.ctx.storage.kv.put("transport", "telegram"); // before #replies(), which needs it
 		const replies = this.#replies();
-		const token = this.env.TELEGRAM_BOT_TOKEN;
+		const token = this.#botToken();
 		if (!replies || !token) return console.error("telegram attachment dropped: no bot token or not a Telegram conversation");
 		// A Telegram retry (the update_id again) must not download and store the file a second time.
 		const key = `tgfile:${operationId}`;

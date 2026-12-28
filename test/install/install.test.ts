@@ -18,7 +18,8 @@ function fakePrompt(answers: string[]) {
 function fakeCf(gateway: { id: string }, created = false, workerExists = false) {
 	const ensureGateway = vi.fn().mockResolvedValue({ gateway, created });
 	const workerExistsFn = vi.fn().mockResolvedValue(workerExists);
-	return { ensureGateway, workerExists: workerExistsFn };
+	const listAccounts = vi.fn().mockResolvedValue([{ id: "acct-1" }]);
+	return { ensureGateway, workerExists: workerExistsFn, listAccounts };
 }
 
 function fakeWrangler(existingSecrets: string[] = []) {
@@ -38,9 +39,7 @@ function fakeClaim({ alreadyClaimed = false, link = "https://t.me/my_bot?start=a
 }
 
 const STANDARD_ANSWERS = [
-	"acct-1", // account id
 	"cf-tok-1", // Cloudflare API token
-	"", // Worker name (default)
 	"tg-tok-1", // Telegram bot token
 	"anthropic", // model provider
 	"anthropic-key-1", // model API key
@@ -86,7 +85,7 @@ describe("runInstall", () => {
 		expect(result.encryptionKey).toBeTypeOf("string");
 		// the claim flow runs, authenticated with the freshly generated token
 		expect(claim.getSetupStatus).toHaveBeenCalledWith("https://iris-lite-dev.example.workers.dev", result.apiToken);
-		expect(claim.claimBot).toHaveBeenCalledWith("https://iris-lite-dev.example.workers.dev", result.apiToken);
+		expect(claim.claimBot).toHaveBeenCalledWith("https://iris-lite-dev.example.workers.dev", result.apiToken, undefined, { ownerId: undefined });
 		expect(claim.printClaimQr).toHaveBeenCalledWith("https://t.me/my_bot?start=abc123", log);
 		expect(claim.pollUntilClaimed).toHaveBeenCalledTimes(1);
 		expect(result.claimed).toBe(true);
@@ -194,7 +193,7 @@ describe("runInstall", () => {
 			const result = await runInstall({ prompt, cf: fakeCf({ id: "iris-lite" }, false), wrangler: fakeWrangler(EXISTING), claim, log });
 
 			expect(claim.getSetupStatus).toHaveBeenCalledWith(URL, "old-api-token");
-			expect(claim.claimBot).toHaveBeenCalledWith(URL, "old-api-token");
+			expect(claim.claimBot).toHaveBeenCalledWith(URL, "old-api-token", undefined, { ownerId: undefined });
 			expect(claim.pollUntilClaimed).toHaveBeenCalledWith(URL, "old-api-token");
 			expect(result.claimed).toBe(true);
 			expect(result.apiToken).toBeUndefined();
@@ -268,14 +267,14 @@ describe("runInstall", () => {
 	});
 
 	it("workers-ai needs no model API key, and does not prompt for one", async () => {
-		const { prompt, asked } = fakePrompt(["acct-1", "cf-tok-1", "", "tg-tok-1", "workers-ai", ""]);
+		const { prompt, asked } = fakePrompt(["cf-tok-1", "tg-tok-1", "workers-ai", ""]);
 		const cf = fakeCf({ id: "iris-lite" }, true);
 		const wrangler = fakeWrangler([]);
 		const claim = fakeClaim();
 
 		const result = await runInstall({ prompt, cf, wrangler, claim, log: vi.fn() });
 
-		expect(asked).toHaveLength(6); // no "API key" prompt for workers-ai
+		expect(asked).toHaveLength(4); // no "API key" prompt for workers-ai
 		const secrets = wrangler.bulkSecrets.mock.calls[0][0];
 		expect(secrets).not.toHaveProperty("IRIS_MODEL_API_KEY");
 		expect(secrets.IRIS_MODEL_PROVIDER).toBe("workers-ai");
@@ -283,7 +282,7 @@ describe("runInstall", () => {
 	});
 
 	it("rejects an unrecognized model provider before touching Cloudflare or wrangler at all", async () => {
-		const { prompt } = fakePrompt(["acct-1", "cf-tok-1", "", "tg-tok-1", "made-up-provider"]);
+		const { prompt } = fakePrompt(["cf-tok-1", "tg-tok-1", "made-up-provider"]);
 		const cf = fakeCf({ id: "iris-lite" });
 		const wrangler = fakeWrangler([]);
 		const claim = fakeClaim();
@@ -307,14 +306,13 @@ describe("runInstall", () => {
 			await expect(runInstall({ prompt, cf, wrangler, claim, log: vi.fn() })).rejects.toThrow("Telegram rejected this bot token");
 
 			expect(claim.checkBotToken).toHaveBeenCalledWith("tg-tok-1");
-			expect(wrangler.listSecrets).not.toHaveBeenCalled();
 			expect(cf.ensureGateway).not.toHaveBeenCalled();
 			expect(wrangler.bulkSecrets).not.toHaveBeenCalled();
 			expect(wrangler.deploy).not.toHaveBeenCalled();
 		});
 
 		it("trims a pasted token before checking and storing it", async () => {
-			const { prompt } = fakePrompt(["acct-1", "cf-tok-1", "", "  tg-tok-1 \n", "workers-ai", ""]);
+			const { prompt } = fakePrompt(["cf-tok-1", "  tg-tok-1 \n", "workers-ai", ""]);
 			const wrangler = fakeWrangler([]);
 			const claim = fakeClaim();
 			await runInstall({ prompt, cf: fakeCf({ id: "iris-lite" }), wrangler, claim, log: vi.fn() });
@@ -331,68 +329,48 @@ describe("runInstall", () => {
 	});
 
 	describe("Worker name", () => {
-		const answers = (name: string, ...rest: string[]) => ["acct-1", "cf-tok-1", name, "tg-tok-1", "workers-ai", "", ...rest];
+		const answers = (...rest: string[]) => ["cf-tok-1", ...rest];
 
-		it("defaults to iris-lite-dev, and names the team rule in the prompt", async () => {
-			const { prompt, asked } = fakePrompt(answers(""));
+		it("uses iris-lite-dev without asking", async () => {
+			const { prompt, asked } = fakePrompt(answers("tg-tok-1", "workers-ai", ""));
 			const wrangler = fakeWrangler([]);
 			await runInstall({ prompt, cf: fakeCf({ id: "iris-lite" }), wrangler, claim: fakeClaim(), log: vi.fn() });
-			expect(asked[2]).toContain("iris-lite-<person>-<thing>");
-			expect(wrangler.listSecrets).toHaveBeenCalledWith("acct-1", "cf-tok-1", "iris-lite-dev");
+			expect(asked).toHaveLength(4);
 			expect(wrangler.deploy).toHaveBeenCalledWith("acct-1", "cf-tok-1", "iris-lite-dev");
 		});
 
-		it("uses a typed name for the secrets and the deploy", async () => {
-			const { prompt } = fakePrompt(answers("iris-lite-ann-test"));
+		it("takes the --name flag", async () => {
 			const wrangler = fakeWrangler([]);
-			await runInstall({ prompt, cf: fakeCf({ id: "iris-lite" }), wrangler, claim: fakeClaim(), log: vi.fn() });
-			expect(wrangler.bulkSecrets.mock.calls[0][3]).toBe("iris-lite-ann-test");
-			expect(wrangler.deploy).toHaveBeenCalledWith("acct-1", "cf-tok-1", "iris-lite-ann-test");
-		});
-
-		it("takes the --name flag without asking", async () => {
-			const { prompt, asked } = fakePrompt(["acct-1", "cf-tok-1", "tg-tok-1", "workers-ai", ""]);
-			const wrangler = fakeWrangler([]);
-			await runInstall({ prompt, cf: fakeCf({ id: "iris-lite" }), wrangler, claim: fakeClaim(), log: vi.fn(), workerName: "iris-lite-bob-x" });
-			expect(asked).toHaveLength(5);
+			await runInstall({ prompt: fakePrompt(answers("tg-tok-1", "workers-ai", "")).prompt, cf: fakeCf({ id: "iris-lite" }), wrangler, claim: fakeClaim(), log: vi.fn(), workerName: "iris-lite-bob-x" });
+			expect(wrangler.bulkSecrets.mock.calls[0]![3]).toBe("iris-lite-bob-x");
 			expect(wrangler.deploy).toHaveBeenCalledWith("acct-1", "cf-tok-1", "iris-lite-bob-x");
 		});
 
-		it.each(["Iris_Lite", "has space", "a".repeat(64), "-lead", "trail-"])("rejects %j before touching anything", async (name) => {
-			const { prompt } = fakePrompt(answers(name));
+		it.each(["Iris_Lite", "has space", "a".repeat(64), "-lead", "trail-"])("rejects --name %j before touching the Worker", async (name) => {
 			const cf = fakeCf({ id: "iris-lite" });
-			const wrangler = fakeWrangler([]);
-			await expect(runInstall({ prompt, cf, wrangler, claim: fakeClaim(), log: vi.fn() })).rejects.toThrow(/invalid Worker name/);
+			await expect(runInstall({ prompt: fakePrompt(answers()).prompt, cf, wrangler: fakeWrangler([]), claim: fakeClaim(), log: vi.fn(), workerName: name })).rejects.toThrow(/invalid Worker name/);
 			expect(cf.workerExists).not.toHaveBeenCalled();
-			expect(wrangler.listSecrets).not.toHaveBeenCalled();
 		});
 
-		it("asks before replacing an existing Worker, straight after the name and before the other questions", async () => {
-			const stop = fakePrompt(answers("", "n"));
+		it("asks for the account id when the token does not show exactly one account", async () => {
+			const cf = fakeCf({ id: "iris-lite" });
+			cf.listAccounts.mockResolvedValue([{ id: "a" }, { id: "b" }]);
+			const wrangler = fakeWrangler([]);
+			await runInstall({ prompt: fakePrompt(answers("acct-2", "tg-tok-1", "workers-ai", "")).prompt, cf, wrangler, claim: fakeClaim(), log: vi.fn() });
+			expect(wrangler.deploy).toHaveBeenCalledWith("acct-2", "cf-tok-1", "iris-lite-dev");
+		});
+
+		it("asks before replacing an existing Worker, before the other questions", async () => {
+			const stop = fakePrompt(answers("n"));
 			const wrangler = fakeWrangler([]);
 			await expect(runInstall({ prompt: stop.prompt, cf: fakeCf({ id: "iris-lite" }, false, true), wrangler, claim: fakeClaim(), log: vi.fn() })).rejects.toThrow(/already exists/);
-			expect(stop.asked).toHaveLength(4); // account id, token, name, confirmation
-			expect(stop.asked[3]).toContain("already exists on this account");
+			expect(stop.asked[1]).toContain("already exists on this account");
 			expect(wrangler.bulkSecrets).not.toHaveBeenCalled();
 
-			const go = fakePrompt(["acct-1", "cf-tok-1", "", "y", "tg-tok-1", "workers-ai", "", ""]) // last "": skip the existing-token prompt of a re-run;
-			const wrangler2 = fakeWrangler([]);
+			const go = fakePrompt(answers("y", "tg-tok-1", "workers-ai", "", "")); // last "": skip the existing-token prompt of a re-run
+			const wrangler2 = fakeWrangler(["IRIS_API_TOKEN", "IRIS_ENCRYPTION_KEY"]);
 			await runInstall({ prompt: go.prompt, cf: fakeCf({ id: "iris-lite" }, false, true), wrangler: wrangler2, claim: fakeClaim(), log: vi.fn() });
 			expect(wrangler2.deploy).toHaveBeenCalledTimes(1);
-		});
-
-		it("asks even on a re-run of a Worker it set up itself, since it cannot tell whose it is", async () => {
-			const { prompt, asked } = fakePrompt(["acct-1", "cf-tok-1", "", "y", "tg-tok-1", "workers-ai", "", ""]) // last "": skip the existing-token prompt of a re-run;
-			const wrangler = fakeWrangler(["IRIS_API_TOKEN", "IRIS_ENCRYPTION_KEY"]);
-			await runInstall({ prompt, cf: fakeCf({ id: "iris-lite" }, false, true), wrangler, claim: fakeClaim(), log: vi.fn() });
-			expect(asked[3]).toContain("already exists on this account");
-			expect(wrangler.deploy).toHaveBeenCalledTimes(1);
-		});
-
-		it("asks nothing extra when no Worker has that name", async () => {
-			const { prompt, asked } = fakePrompt(answers(""));
-			await runInstall({ prompt, cf: fakeCf({ id: "iris-lite" }), wrangler: fakeWrangler([]), claim: fakeClaim(), log: vi.fn() });
-			expect(asked).toHaveLength(6);
 		});
 	});
 
@@ -426,5 +404,49 @@ describe("runInstall", () => {
 			expect(result.dryRun).toBe(true);
 			expect(log.mock.calls.some((call) => String(call[0]).includes("--dry-run"))).toBe(true);
 		});
+	});
+});
+
+describe("runInstall and the Iris Bot", () => {
+	const answers = ["cf-tok-1", "", "", ""]; // Enter at the token, then workers-ai and the default model
+
+	it("does not create a bot in a dry run", async () => {
+		const irisBot = { createBotWithIrisBot: vi.fn() };
+		const claim = fakeClaim();
+		const result = await runInstall({ prompt: fakePrompt([...answers]).prompt, cf: fakeCf({ id: "iris-lite" }), wrangler: fakeWrangler(), claim, log: vi.fn(), dryRun: true, irisBot });
+		expect(irisBot.createBotWithIrisBot).not.toHaveBeenCalled();
+		expect(claim.checkBotToken).not.toHaveBeenCalled();
+		expect(result.secretsToSet).toContain("TELEGRAM_BOT_TOKEN");
+	});
+
+	it("keeps the current bot when Enter is pressed on an upgrade", async () => {
+		const irisBot = { createBotWithIrisBot: vi.fn() };
+		const wrangler = fakeWrangler(["TELEGRAM_BOT_TOKEN", "IRIS_API_TOKEN", "IRIS_ENCRYPTION_KEY"]);
+		await runInstall({ prompt: fakePrompt([...answers, ""]).prompt, cf: fakeCf({ id: "iris-lite" }), wrangler, claim: fakeClaim(), log: vi.fn(), irisBot });
+		expect(irisBot.createBotWithIrisBot).not.toHaveBeenCalled();
+		expect(wrangler.bulkSecrets.mock.calls[0]![0]).not.toHaveProperty("TELEGRAM_BOT_TOKEN");
+	});
+});
+
+describe("runInstall on a Worker set up from /setup", () => {
+	it("keeps its bot and does not add an encryption key", async () => {
+		const irisBot = { createBotWithIrisBot: vi.fn() };
+		const wrangler = fakeWrangler(["IRIS_API_TOKEN"]);
+		await runInstall({ prompt: fakePrompt(["cf-tok-1", "", "", "", ""]).prompt, cf: fakeCf({ id: "iris-lite" }), wrangler, claim: fakeClaim(), log: vi.fn(), irisBot });
+		expect(irisBot.createBotWithIrisBot).not.toHaveBeenCalled();
+		const secrets = wrangler.bulkSecrets.mock.calls[0]![0];
+		expect(secrets).not.toHaveProperty("IRIS_ENCRYPTION_KEY");
+		expect(secrets).not.toHaveProperty("TELEGRAM_BOT_TOKEN");
+	});
+});
+
+describe("runInstall with a bot the gateway saw being created", () => {
+	it("makes that person the owner, with no Start link to wait for", async () => {
+		const irisBot = { createBotWithIrisBot: vi.fn().mockResolvedValue({ botToken: "t", ownerId: 42 }) };
+		const claim = fakeClaim();
+		claim.claimBot.mockResolvedValue({ owner: "claimed", link: "https://t.me/my_bot" });
+		await runInstall({ prompt: fakePrompt(["cf-tok-1", "", "", ""]).prompt, cf: fakeCf({ id: "iris-lite" }), wrangler: fakeWrangler([]), claim, log: vi.fn(), irisBot });
+		expect(claim.claimBot.mock.calls[0]![3]).toEqual({ ownerId: 42 });
+		expect(claim.pollUntilClaimed).not.toHaveBeenCalled();
 	});
 });

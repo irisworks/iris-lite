@@ -2,6 +2,7 @@ import { withReplyContext, type TgMessage, type TgUpdate } from "@irisworks/iris
 import { readCapped } from "../../http/body";
 import type { Env } from "../../env";
 import { errorResponse } from "../../http/errors";
+import { telegramBotToken } from "../../secrets/platform-keys";
 import { secretMatches } from "../../secrets/secret-matches";
 import { attachmentOf } from "./telegram-attachments";
 import { callTelegram } from "./telegram-reply";
@@ -68,6 +69,14 @@ export async function telegramWebhook(request: Request, env: Env, id: string): P
 	const name = conversationName(message);
 	const text = (message.text ?? message.caption)?.trim();
 	const attachment = attachmentOf(message);
+	// The Start button of a bot the owner just created: a welcome, not a turn.
+	if (!attachment && /^\/start(?:@\w+)?$/.test(text ?? "")) {
+		const botToken = await telegramBotToken(env);
+		if (botToken) {
+			await callTelegram({ token: botToken, attempts: 1 }, "sendMessage", { chat_id: message.chat.id, message_thread_id: message.message_thread_id, text: "I'm Iris. Send me a message to get started." });
+		}
+		return ack();
+	}
 	if (!name || isClaimStart(text) || (!text && !attachment)) return ack();
 
 	// Register the chat (a repeat call only freshens it), so it is listed and DELETE /sessions/:id can wipe it.
@@ -101,7 +110,7 @@ async function answerTap(env: Env, tap: CallbackQuery, operationId: string): Pro
 	const name = message && conversationName(message);
 	if (!name || (data !== "yes" && data !== "no")) return;
 	const accepted = await env.IRIS_CHANNEL.getByName(name).respondToApproval(data, message.message_id, operationId);
-	const token = env.TELEGRAM_BOT_TOKEN;
+	const token = await telegramBotToken(env);
 	if (!token) return;
 	const api = { token, attempts: 1 };
 	const text = accepted ? (data === "yes" ? "Approved" : "Denied") : "This request is no longer waiting";
