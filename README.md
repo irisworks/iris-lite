@@ -27,7 +27,7 @@ with one owner.
 You need:
 
 - A Cloudflare account on the **Workers Paid plan** ($5/month, see [Costs](docs/iris-lite-costs.md))
-- A Cloudflare API token with **Workers Scripts Edit** and **AI Gateway Edit**, and your account id
+- A Cloudflare API token with **Workers Scripts Edit** and **AI Gateway Edit**
 - A Telegram bot token from [@BotFather](https://t.me/BotFather)
 - A model API key, only if you do not want the default Workers AI
 - Node 22.19 or newer

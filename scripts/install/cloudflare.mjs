@@ -20,6 +20,11 @@ export async function listGateways(accountId, apiToken, fetchImpl = fetch) {
 	return cloudflareFetch(`/accounts/${accountId}/ai-gateway/gateways`, apiToken, {}, fetchImpl);
 }
 
+/** The accounts this API token can see. */
+export async function listAccounts(apiToken, fetchImpl = fetch) {
+	return cloudflareFetch("/accounts", apiToken, {}, fetchImpl);
+}
+
 /** Whether a Worker script by this name is already deployed on the account. */
 export async function workerExists(accountId, apiToken, workerName, fetchImpl = fetch) {
 	const scripts = await cloudflareFetch(`/accounts/${accountId}/workers/scripts`, apiToken, {}, fetchImpl);
