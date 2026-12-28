@@ -1,0 +1,8 @@
+{
+	"name": "iris-gateway",
+	"main": "src/worker.ts",
+	"compatibility_date": "2026-12-11",
+	"vars": { "MANAGER_BOT_USERNAME": "irissignalss_bot" },
+	"durable_objects": { "bindings": [{ "name": "GATEWAY", "class_name": "GatewayState" }] },
+	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["GatewayState"] }]
+}
