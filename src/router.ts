@@ -29,7 +29,7 @@ import type { Env } from "./env";
 import { errorResponse, requestId, withRequestId } from "./http/errors";
 import { MCP_SERVER_ITEM_PATH, mcpServerItem, MCP_SERVERS_PATH, mcpServersCollection } from "./mcp/mcp-routes";
 import { SECRET_ITEM_PATH, secretItem, SECRETS_PATH, secretsCollection } from "./secrets/secrets-routes";
-import { setupPage } from "./http/setup-page";
+import { setupPage, welcomePage } from "./http/setup-page";
 import { setupStatus, telegramClaim } from "./http/setup-routes";
 import { telegramWebhook } from "./transports/telegram/telegram";
 import { sessionItem, SESSION_ID_PATH, sessionsCollection, SESSIONS_PATH } from "./sessions/sessions-routes";
@@ -105,6 +105,9 @@ async function route(request: Request, env: Env, id: string): Promise<Response> 
 			return telegramClaim(request, env, id);
 		case "/setup/status":
 			return setupStatus(request, env, id);
+		case "/":
+			if (request.method !== "GET" && request.method !== "HEAD") return errorResponse(405, "method_not_allowed", "use GET", id);
+			return welcomePage();
 		case "/setup":
 			if (request.method !== "GET" && request.method !== "HEAD") return errorResponse(405, "method_not_allowed", "use GET", id);
 			return setupPage(env.IRIS_GATEWAY_URL);
