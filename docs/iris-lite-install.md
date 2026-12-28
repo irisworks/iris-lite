@@ -50,7 +50,9 @@ Cloudflare account to a claimed Telegram bot.
   already taken on Telegram is refused straight away, and you are asked for
   another. Leave the name and username as they are in Telegram's create box:
   if you change them, the bot is not recognised, and the script gives up after
-  3 minutes and tells you to delete that bot in BotFather and start again. Only
+  3 minutes. If a bot was created but setup failed, copy its token from
+  BotFather (`/mybots`) and paste it on the next run. On a re-run, Enter keeps
+  the current bot. Only
   the new bot's token passes through the gateway: your Cloudflare
   token, `IRIS_API_TOKEN` and `IRIS_ENCRYPTION_KEY` never do. The gateway
   limits each address to a few bot requests a minute, and the script says how

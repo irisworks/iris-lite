@@ -74,12 +74,22 @@ describe("createBotWithIrisBot", () => {
 	it("fails clearly when the request expires, when the token cannot be fetched, and when nobody taps Create", async () => {
 		await expect(createBotWithIrisBot(setup([created(), Response.json({ error: "x" }, { status: 404 })]).args)).rejects.toThrow(/expired/);
 		await expect(createBotWithIrisBot(setup([created(), Response.json({ status: "failed" })]).args)).rejects.toThrow(/could not get the new bot's token/);
-		await expect(createBotWithIrisBot(setup([created(), ...Array.from({ length: 20 }, () => Response.json({ status: "waiting" }))]).args)).rejects.toThrow(/timed out.*changed the name or username.*delete that bot in BotFather.*Nothing was changed/);
+		await expect(createBotWithIrisBot(setup([created(), ...Array.from({ length: 20 }, () => Response.json({ status: "waiting" }))]).args)).rejects.toThrow(/timed out.*change the name or username.*copy its token from @BotFather/);
 	});
 
 	it("tells the person not to edit the name or username in Telegram", async () => {
 		const { args, log } = setup([created(), Response.json({ status: "ready", botToken: "t" })]);
 		await createBotWithIrisBot(args);
 		expect(log.mock.calls.flat().join("\n")).toMatch(/Don't change the name or username in Telegram/);
+	});
+
+	it("stops on a refused status check, and names the gateway error when it times out", async () => {
+		await expect(createBotWithIrisBot(setup([created(), Response.json({ error: "bad secret" }, { status: 401 })]).args)).rejects.toThrow(/refused the status check: 401 bad secret/);
+		const down = Array.from({ length: 20 }, () => Response.json({ error: "boom" }, { status: 500 }));
+		await expect(createBotWithIrisBot(setup([created(), ...down]).args)).rejects.toThrow(/last gateway error: 500 boom/);
+	});
+
+	it("reports an HTML error page by its status, not as a connection problem", async () => {
+		await expect(createBotWithIrisBot(setup([new Response("<html>", { status: 502 })]).args)).rejects.toThrow(/refused the request: 502/);
 	});
 });

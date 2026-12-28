@@ -75,12 +75,18 @@ export async function runInstall({ prompt, cf, wrangler, claim, log, dryRun = fa
 		const answer = await prompt(`A Worker named "${workerName}" already exists on this account. If it is yours this is an upgrade; if it belongs to someone else it will be replaced. Continue? (y/N): `);
 		if (!/^y(es)?$/i.test(answer.trim())) throw new Error(`stopped: "${workerName}" already exists - pick another Worker name`);
 	}
-	// A BotFather token, or Enter to have the Iris gateway create the bot (the person taps one link and Create).
-	const typedToken = (await prompt("Telegram bot token from @BotFather - or press Enter to create your bot with the Iris Bot instead: ")).trim();
-	if (!typedToken && !irisBot) throw new Error("a Telegram bot token is required");
-	const telegramBotToken = typedToken || (await irisBot.createBotWithIrisBot({ prompt, log }));
-	// On every run, before anything is stored: a typo on a re-run would otherwise replace the working token and silence the bot.
-	await claim.checkBotToken(telegramBotToken);
+	const existingSecrets = await wrangler.listSecrets(accountId, apiToken, workerName);
+
+	// A BotFather token, or Enter: keep the bot an earlier run set up, else have the Iris gateway create one.
+	const hasBot = existingSecrets.has("TELEGRAM_BOT_TOKEN");
+	const typedToken = (await prompt(`Telegram bot token from @BotFather - or press Enter to ${hasBot ? "keep the current bot" : "create your bot with the Iris Bot instead"}: `)).trim();
+	const createBot = !typedToken && !hasBot;
+	if (createBot && !irisBot) throw new Error("a Telegram bot token is required");
+	// A dry run must not create a real bot.
+	if (createBot && dryRun) log("--dry-run: would create a new bot with the Iris Bot");
+	const telegramBotToken = typedToken || (createBot && !dryRun ? await irisBot.createBotWithIrisBot({ prompt, log }) : undefined);
+	// Before anything is stored: a typo on a re-run would otherwise replace the working token and silence the bot.
+	if (telegramBotToken) await claim.checkBotToken(telegramBotToken);
 
 	let modelProvider = await prompt("Model provider (workers-ai/anthropic/openai) [workers-ai]: ");
 	modelProvider = modelProvider || "workers-ai";
@@ -89,7 +95,6 @@ export async function runInstall({ prompt, cf, wrangler, claim, log, dryRun = fa
 	const modelApiKey = modelProvider === "workers-ai" ? undefined : await prompt(`${modelProvider} API key: `);
 	const modelId = (await prompt("Model id (optional - press Enter for the default): ")) || undefined;
 
-	const existingSecrets = await wrangler.listSecrets(accountId, apiToken, workerName);
 	// IRIS_API_TOKEN/IRIS_ENCRYPTION_KEY are generated once and never again: regenerating
 	// either on a re-run would make every secret already encrypted under the old key
 	// unreadable, and would invalidate the bearer token every existing client holds.
@@ -112,7 +117,7 @@ export async function runInstall({ prompt, cf, wrangler, claim, log, dryRun = fa
 	// already exists, like IRIS_API_TOKEN above, or because it genuinely has no value, like
 	// an omitted modelApiKey for workers-ai) keeps whatever is already set for it, untouched.
 	const secretsToSet = {
-		TELEGRAM_BOT_TOKEN: telegramBotToken,
+		...(telegramBotToken || createBot ? { TELEGRAM_BOT_TOKEN: telegramBotToken } : {}),
 		IRIS_MODEL_PROVIDER: modelProvider,
 		...(modelApiKey ? { IRIS_MODEL_API_KEY: modelApiKey } : {}),
 		...(modelId ? { IRIS_MODEL: modelId } : {}),

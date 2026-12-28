@@ -27,40 +27,56 @@ export async function createBotWithIrisBot({
 				method: "POST",
 				headers: { "content-type": "application/json" },
 				body: JSON.stringify({ name, ...(botUsername ? { botUsername } : {}) }),
+				signal: AbortSignal.timeout(10_000),
 			});
-			created = await response.json();
 		} catch (error) {
 			throw new Error(`could not reach the Iris gateway at ${gatewayUrl} (${error.message}). Check your internet connection, or run the installer again and paste a BotFather token instead. Nothing was changed.`);
 		}
-		if (response.ok) break;
+		// An error page from in front of the gateway is not JSON; the status below still says what happened.
+		created = await response.json().catch(() => ({}));
+		if (response.ok && created.id) break;
 		if (response.status === 429) {
 			const wait = Number(response.headers?.get?.("retry-after"));
 			throw new Error(`the Iris gateway is getting too many requests from this address. ${wait > 0 ? `Try again in about ${wait} seconds.` : "Try again in a few minutes."} Nothing was changed.`);
 		}
-		const usernameProblem = botUsername && (response.status === 400 || response.status === 409);
+		const usernameProblem = botUsername && (response.status === 409 || (response.status === 400 && /username/i.test(created.error ?? "")));
 		if (!usernameProblem || attempt >= 5) throw new Error(`the Iris gateway refused the request: ${created.error ?? response.status}. Nothing was changed.`);
 		log(`${created.error ?? "that username cannot be used"}. Try another one.`);
 	}
 
 	log(`Open this link in Telegram and tap Create (no BotFather needed):\n  ${created.createLink}\nDon't change the name or username in Telegram - just tap Create.\nWaiting for you to tap Create ...`);
 
+	// Past this point the bot may exist even though the installer never got its token.
+	const recover = `If @${created.botUsername} was created, copy its token from @BotFather (/mybots) and paste it when you run the installer again. Nothing was changed on Cloudflare.`;
+	let lastError = "";
 	const deadline = now() + timeoutMs;
 	while (now() < deadline) {
 		await sleep(pollMs);
 		let poll;
 		let body;
 		try {
-			poll = await fetchImpl(`${gatewayUrl}/bot-requests/${created.id}`, { headers: { authorization: `Bearer ${created.pickupSecret}` } });
+			poll = await fetchImpl(`${gatewayUrl}/bot-requests/${created.id}`, { headers: { authorization: `Bearer ${created.pickupSecret}` }, signal: AbortSignal.timeout(10_000) });
 			body = await poll.json();
 		} catch {
 			continue; // a dropped connection to the gateway: look again
 		}
-		if (poll.status === 404) throw new Error("the bot request expired or was already used. Run the installer again. Nothing was changed.");
-		if (body.status === "failed") throw new Error("the Iris gateway could not get the new bot's token. Run the installer again. Nothing was changed.");
+		if (poll.status === 404) throw new Error(`the bot request expired or was already used. ${recover}`);
+		if (poll.status === 429) {
+			lastError = "too many requests";
+			await sleep(Math.min(Number(poll.headers.get("retry-after")) || 0, 60) * 1000);
+			continue;
+		}
+		if (!poll.ok) {
+			lastError = `${poll.status} ${body.error ?? ""}`.trim();
+			if (poll.status < 500) throw new Error(`the Iris gateway refused the status check: ${lastError}. ${recover}`);
+			continue;
+		}
+		lastError = "";
+		if (body.status === "failed") throw new Error(`the Iris gateway could not get the new bot's token. ${recover}`);
 		if (body.status === "ready" && body.botToken) {
-			log(`bot @${created.botUsername} created through the Iris Bot`);
+			log(`bot @${created.botUsername} created through the Iris Bot. If setup fails later, copy its token from @BotFather (/mybots) and paste it on the next run.`);
 			return body.botToken;
 		}
 	}
-	throw new Error("timed out: no new bot arrived. If you changed the name or username in Telegram, delete that bot in BotFather and run the installer again; otherwise just run it again. Nothing was changed.");
+	throw new Error(`timed out: no new bot arrived${lastError ? ` (last gateway error: ${lastError})` : " - did you change the name or username in Telegram?"}. ${recover}`);
 }

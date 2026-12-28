@@ -307,7 +307,6 @@ describe("runInstall", () => {
 			await expect(runInstall({ prompt, cf, wrangler, claim, log: vi.fn() })).rejects.toThrow("Telegram rejected this bot token");
 
 			expect(claim.checkBotToken).toHaveBeenCalledWith("tg-tok-1");
-			expect(wrangler.listSecrets).not.toHaveBeenCalled();
 			expect(cf.ensureGateway).not.toHaveBeenCalled();
 			expect(wrangler.bulkSecrets).not.toHaveBeenCalled();
 			expect(wrangler.deploy).not.toHaveBeenCalled();
@@ -364,7 +363,6 @@ describe("runInstall", () => {
 			const wrangler = fakeWrangler([]);
 			await expect(runInstall({ prompt, cf, wrangler, claim: fakeClaim(), log: vi.fn() })).rejects.toThrow(/invalid Worker name/);
 			expect(cf.workerExists).not.toHaveBeenCalled();
-			expect(wrangler.listSecrets).not.toHaveBeenCalled();
 		});
 
 		it("asks before replacing an existing Worker, straight after the name and before the other questions", async () => {
@@ -426,5 +424,26 @@ describe("runInstall", () => {
 			expect(result.dryRun).toBe(true);
 			expect(log.mock.calls.some((call) => String(call[0]).includes("--dry-run"))).toBe(true);
 		});
+	});
+});
+
+describe("runInstall and the Iris Bot", () => {
+	const answers = ["acct-1", "cf-tok-1", "", "", "", ""]; // Enter at the token, then workers-ai and the default model
+
+	it("does not create a bot in a dry run", async () => {
+		const irisBot = { createBotWithIrisBot: vi.fn() };
+		const claim = fakeClaim();
+		const result = await runInstall({ prompt: fakePrompt([...answers]).prompt, cf: fakeCf({ id: "iris-lite" }), wrangler: fakeWrangler(), claim, log: vi.fn(), dryRun: true, irisBot });
+		expect(irisBot.createBotWithIrisBot).not.toHaveBeenCalled();
+		expect(claim.checkBotToken).not.toHaveBeenCalled();
+		expect(result.secretsToSet).toContain("TELEGRAM_BOT_TOKEN");
+	});
+
+	it("keeps the current bot when Enter is pressed on an upgrade", async () => {
+		const irisBot = { createBotWithIrisBot: vi.fn() };
+		const wrangler = fakeWrangler(["TELEGRAM_BOT_TOKEN", "IRIS_API_TOKEN", "IRIS_ENCRYPTION_KEY"]);
+		await runInstall({ prompt: fakePrompt([...answers, ""]).prompt, cf: fakeCf({ id: "iris-lite" }), wrangler, claim: fakeClaim(), log: vi.fn(), irisBot });
+		expect(irisBot.createBotWithIrisBot).not.toHaveBeenCalled();
+		expect(wrangler.bulkSecrets.mock.calls[0]![0]).not.toHaveProperty("TELEGRAM_BOT_TOKEN");
 	});
 });
