@@ -11,6 +11,14 @@ child.on("close", (code) => {
 	process.exitCode = code ?? 1;
 	if (code !== 0) return;
 	const url = /https:\/\/[\w.-]+\.workers\.dev/.exec(output)?.[0] ?? "<your Worker's workers.dev address>";
-	const line = "=".repeat(60);
-	console.log(`\n${line}\n  Iris is deployed. ONE MORE STEP, open:\n\n  ${url}/setup\n\n  and enter the password you chose.\n${line}\n`);
+	// The log is plain text, so "big" is block letters. Bold yellow where the viewer shows colour.
+	const big = [
+		"#   #  #####  #   #  #####      ####  #####  #####  ####",
+		"##  #  #       # #     #       #        #    #      #   #",
+		"# # #  ####     #      #        ###     #    ####   ####",
+		"#  ##  #       # #     #           #    #    #      #",
+		"#   #  #####  #   #    #       ####     #    #####  #",
+	];
+	const lines = ["", ...big, "", "👉👉👉  OPEN THIS TO FINISH SETTING UP IRIS  👈👈👈", "", `      ${url}/setup`, "", "      then enter the password you chose.", ""];
+	console.log(lines.map((line) => (line ? `\u001b[1;33m${line}\u001b[0m` : line)).join("\n"));
 });
