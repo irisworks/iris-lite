@@ -62,6 +62,9 @@ export class GatewayState {
 	}
 }
 
+// /setup on a customer's own Worker asks for a bot from the browser, so these routes answer other origins. No cookies are involved.
+const CORS = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, content-type", "access-control-expose-headers": "retry-after" };
+
 export default {
 	async fetch(request: Request, env: Env): Promise<Response> {
 		const { pathname } = new URL(request.url);
@@ -75,6 +78,12 @@ export default {
 		} else if (!(pathname === "/bot-requests" || pathname.startsWith("/bot-requests/"))) {
 			return Response.json({ error: "not_found" }, { status: 404 });
 		}
-		return env.GATEWAY.get(env.GATEWAY.idFromName("main")).fetch(request);
+		const forBots = pathname !== "/telegram/webhook";
+		if (forBots && request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
+		const response = await env.GATEWAY.get(env.GATEWAY.idFromName("main")).fetch(request);
+		if (!forBots) return response;
+		const open = new Response(response.body, response);
+		for (const [name, value] of Object.entries(CORS)) open.headers.set(name, value);
+		return open;
 	},
 };
