@@ -50,4 +50,10 @@ describe("setupPage", () => {
 		const script = /<script nonce="[^"]+">([\s\S]*)<\/script>/.exec(body)?.[1] ?? "";
 		expect(() => new Function(`return async () => {${script}}`)).not.toThrow();
 	});
+
+	it("lets the page call the bot gateway, and no other origin", async () => {
+		const page = setupPage("https://gw.example.com/path");
+		expect(page.headers.get("Content-Security-Policy")).toContain("connect-src 'self' https://gw.example.com;");
+		expect(await page.text()).toContain('const GATEWAY = "https://gw.example.com";');
+	});
 });
