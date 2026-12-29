@@ -57,7 +57,7 @@ Cloudflare account to a claimed Telegram bot.
   the new bot's token passes through the gateway: your Cloudflare
   token, `IRIS_API_TOKEN` and `IRIS_ENCRYPTION_KEY` never do. The gateway
   limits each address to a few bot requests a minute, and the script says how
-  long to wait if you hit it. The gateway address is built in; set
+  long to wait if you hit it. The gateway address is built in (`https://gateway.irisflow.me`); set
   `IRIS_GATEWAY_URL` to use a different one. Note that the Iris Bot manages the
   bots it creates, so it can fetch such a bot's token again later.
 - Asks for a model provider (`workers-ai`, the default, `anthropic` or `openai`) with its
