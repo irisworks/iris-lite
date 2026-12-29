@@ -11,7 +11,7 @@ import { webSearchTool } from "agents/websearch/pi";
 import { telegramBotToken } from "../secrets/platform-keys";
 import { mcpBridge } from "../mcp/mcp-bridge";
 import { PiHarness, type PiSubmitOptions } from "agents/harness/pi";
-import { Lifecycle } from "agents/lifecycle";
+import { Lifecycle, type LifecycleJobContext } from "agents/lifecycle";
 import { CommandApproval, type ApprovalRequest } from "../tools/approval";
 import { ApprovalStore } from "../tools/approval-store";
 import type { Env } from "../env";
@@ -49,8 +49,8 @@ import { SERVICES } from "../tools/service-fetch";
 
 const WEB_SEARCH_PROVIDERS = new Set(["ceramic", "exa", "linkup"]);
 
-const SANDBOX_IDLE_UNTIL_KEY = "sandbox_idle_until";
-const RUN_WATCHDOG_UNTIL_KEY = "run_watchdog_until";
+const SANDBOX_IDLE_JOB = "sandbox-idle";
+const RUN_WATCHDOG_JOB = "run-watchdog";
 const RUN_WATCHDOG_MS = 90_000;
 /** A Telegram operation whose failure has not been reported or ruled out yet. */
 const NOTICE_DUE_PREFIX = "notice_due:";
@@ -60,7 +60,13 @@ const ROUTER_TIMEOUT_MS = 5_000;
 const TASK_PINNED_KEY = "task_pinned";
 /** The task number `/back` returns to after the router switched. */
 const TASK_BACK_KEY = "task_back";
-const BROWSER_IDLE_UNTIL_KEY = "browser_idle_until";
+const BROWSER_IDLE_JOB = "browser-idle";
+/** Where the deadlines were kept when this object had its own alarm() handler. */
+const LEGACY_DEADLINES = [
+	["sandbox_idle_until", SANDBOX_IDLE_JOB],
+	["browser_idle_until", BROWSER_IDLE_JOB],
+	["run_watchdog_until", RUN_WATCHDOG_JOB],
+] as const;
 const BROWSER_CURRENT_KEY = "browser_current";
 const BROWSER_SESSION_KEY = "browser_use_session";
 const BROWSER_ASKED_KEY = "browser_setup_asked";
@@ -371,12 +377,11 @@ export class IrisChannel extends DurableObject<Env> {
 	}
 
 	async #armBrowserIdle(): Promise<void> {
-		this.ctx.storage.kv.put(BROWSER_IDLE_UNTIL_KEY, Date.now() + BROWSER_IDLE_MS);
-		await this.#scheduleEarliestAlarm();
+		await this.#arm(BROWSER_IDLE_JOB, Date.now() + BROWSER_IDLE_MS);
 	}
 
 	async #stopBrowsers(): Promise<void> {
-		this.ctx.storage.kv.delete(BROWSER_IDLE_UNTIL_KEY);
+		await this.lifecycle.jobs.cancel(BROWSER_IDLE_JOB);
 		this.ctx.storage.kv.delete(BROWSER_CURRENT_KEY); // the task is over
 		await Promise.all([this.#browser?.browser.close(), this.#stealth?.close()]);
 	}
@@ -588,8 +593,7 @@ export class IrisChannel extends DurableObject<Env> {
 	}
 
 	async #armSandboxIdle(): Promise<void> {
-		this.ctx.storage.kv.put(SANDBOX_IDLE_UNTIL_KEY, Date.now() + SANDBOX_IDLE_MS);
-		await this.#scheduleEarliestAlarm();
+		await this.#arm(SANDBOX_IDLE_JOB, Date.now() + SANDBOX_IDLE_MS);
 	}
 
 	/**
@@ -603,35 +607,39 @@ export class IrisChannel extends DurableObject<Env> {
 	 * finishes normally first is never affected by it.
 	 */
 	async #armRunWatchdog(): Promise<void> {
-		this.ctx.storage.kv.put(RUN_WATCHDOG_UNTIL_KEY, Date.now() + RUN_WATCHDOG_MS);
-		await this.#scheduleEarliestAlarm();
+		await this.#arm(RUN_WATCHDOG_JOB, Date.now() + RUN_WATCHDOG_MS);
 	}
 
-	/** This object has one alarm; the sandbox and browser idle stops and the run watchdog share it, whichever is sooner. */
-	async #scheduleEarliestAlarm(): Promise<void> {
-		const due = [SANDBOX_IDLE_UNTIL_KEY, RUN_WATCHDOG_UNTIL_KEY, BROWSER_IDLE_UNTIL_KEY]
-			.map((key) => this.ctx.storage.kv.get<number>(key))
-			.filter((value): value is number => typeof value === "number");
-		if (due.length) await this.ctx.storage.setAlarm(Math.min(...due));
+	// Timers are Lifecycle jobs, never setAlarm() or an alarm() method here: the object's one alarm belongs to
+	// Lifecycle, which also uses it to resume a run that an eviction or deploy cut off.
+	async #arm(job: string, time: number): Promise<void> {
+		await this.lifecycle.jobs.push({ id: job, fn: job, time });
 	}
 
-	/** Handles whichever of this object's alarm purposes is due (see #armSandboxIdle and #armRunWatchdog). */
-	async alarm(): Promise<void> {
-		const now = Date.now();
-		const sandboxUntil = this.ctx.storage.kv.get<number>(SANDBOX_IDLE_UNTIL_KEY);
-		if (sandboxUntil !== undefined && now >= sandboxUntil) {
-			this.ctx.storage.kv.delete(SANDBOX_IDLE_UNTIL_KEY);
-			await stopSandbox(this.ctx.container);
+	/** Lifecycle calls this on every wake, before any due job. */
+	async onStart(): Promise<void> {
+		for (const [key, job] of LEGACY_DEADLINES) {
+			const at = this.ctx.storage.kv.get<number>(key);
+			if (at === undefined) continue;
+			await this.#arm(job, at);
+			this.ctx.storage.kv.delete(key);
 		}
-		const browserUntil = this.ctx.storage.kv.get<number>(BROWSER_IDLE_UNTIL_KEY);
-		if (browserUntil !== undefined && now >= browserUntil) {
-			this.ctx.storage.kv.delete(BROWSER_IDLE_UNTIL_KEY);
+		// A restart loses the wait that reports a failed Telegram turn, so it starts again.
+		for (const [key] of this.ctx.storage.kv.list({ prefix: NOTICE_DUE_PREFIX })) {
+			this.ctx.waitUntil(this.#notifyIfFailed(key.slice(NOTICE_DUE_PREFIX.length)));
+		}
+		// The object was down: a run about to resume gets a full period before it is judged hung.
+		await this.lifecycle.jobs.reschedule(RUN_WATCHDOG_JOB, Date.now() + RUN_WATCHDOG_MS);
+	}
+
+	/** Runs a due timer (see #arm). */
+	async onJob({ job }: LifecycleJobContext): Promise<void> {
+		if (job.fn === SANDBOX_IDLE_JOB) await stopSandbox(this.ctx.container);
+		if (job.fn === BROWSER_IDLE_JOB) {
 			this.ctx.storage.kv.delete(BROWSER_CURRENT_KEY);
 			await this.#stealth?.close().catch((error) => console.error("could not stop the idle browser", error));
 		}
-		const watchdogUntil = this.ctx.storage.kv.get<number>(RUN_WATCHDOG_UNTIL_KEY);
-		if (watchdogUntil !== undefined && now >= watchdogUntil) {
-			this.ctx.storage.kv.delete(RUN_WATCHDOG_UNTIL_KEY);
+		if (job.fn === RUN_WATCHDOG_JOB) {
 			// A run waiting on the owner is not hung (it may wait 24 h); the model request after the answer re-arms this.
 			const waiting = this.#approvals.waiting();
 			const hung = [...new Set((await this.harness.pending()).map((operation) => operation.session))].filter((id) => !waiting.has(id));
@@ -640,15 +648,6 @@ export class IrisChannel extends DurableObject<Env> {
 				const sent = this.#replies()?.notice(EMPTY_ANSWER_REPLY);
 				if (sent) this.ctx.waitUntil(sent);
 			}
-		}
-		await this.#scheduleEarliestAlarm();
-	}
-
-	/** Lifecycle calls this on every wake. */
-	async onStart(): Promise<void> {
-		// A restart loses the wait that reports a failed Telegram turn, so it starts again.
-		for (const [key] of this.ctx.storage.kv.list({ prefix: NOTICE_DUE_PREFIX })) {
-			this.ctx.waitUntil(this.#notifyIfFailed(key.slice(NOTICE_DUE_PREFIX.length)));
 		}
 	}
 

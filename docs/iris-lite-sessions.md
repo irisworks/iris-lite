@@ -37,6 +37,10 @@ answers `404 task not found`. An open `stream` stays on the task that was active
 when it connected, so reconnect after switching. A task's title is cut at 80
 characters.
 
+A run cut off by a restart, eviction or deploy resumes by itself, usually within
+a minute or two; no request is needed. The part of the answer already written
+stays in `history`, followed by the retried one.
+
 Every conversation has a row in a shared registry, so the Worker can list,
 look up and update them without reading each conversation's own object.
 

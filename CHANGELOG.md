@@ -12,6 +12,7 @@
 
 ### Fixed
 
+- A run cut off by a restart, eviction or deploy now resumes by itself. Before, it stayed pending and was then aborted, because the conversation object's own `alarm()` handler blocked the one that resumes runs.
 - A Telegram message whose run fails is still reported if the object restarted in between, the next time the conversation wakes.
 - A conversation's stored secrets and model choice are loaded before its agent starts, not only when a message is submitted, so a run picked up without one is still masked and uses the chosen model.
 
