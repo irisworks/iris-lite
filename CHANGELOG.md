@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- The Deploy button asks for one value, a password (`IRIS_API_TOKEN`), and the build log ends with the `/setup` address to open next. The template uses `@irisworks/iris-lite` 0.2.0.
+
 ## [0.2.0] - 2026-12-29
 
 ### Changed
