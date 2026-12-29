@@ -134,3 +134,31 @@ describe("redactEvent", () => {
 		expect(out).not.toContain("ghp_secret99");
 	});
 });
+
+describe("diffView masking of growing text", () => {
+	const SECRET = "s3cr3t-value-123";
+	const mask = { redact: (t: string) => t.split(SECRET).join("[X]"), hold: SECRET.length };
+	const thinking = (text: string) => view({ docs: { "pi.live": { generation: { message: { content: [{ type: "thinking", thinking: text }] } } } } });
+	const deltas = (views: ConversationView[]) =>
+		views.slice(1).flatMap((v, i) => diffView(views[i], v, mask)).map((e) => (e.data as { delta: string }).delta).join("");
+
+	it("never sends part of a secret split across views, and sends the rest when the step ends", () => {
+		const whole = `the key is ${SECRET} and that is all`;
+		for (let cut = 1; cut < whole.length; cut++) {
+			const growing = [view({}), thinking(whole.slice(0, cut)), thinking(whole)];
+			expect(deltas(growing)).not.toContain("s3cr");
+			expect(deltas([...growing, view({})])).toBe("the key is [X] and that is all");
+		}
+	});
+
+	it("takes the held tail from the committed entry, which may have more than the last view", () => {
+		const entry = { id: 9, conversationId: 1, kind: "pi.assistant", model: [{ role: "assistant", content: [{ type: "thinking", thinking: "one two three" }] }] } as unknown as EntryRecord;
+		expect(deltas([view({}), thinking("one two"), view({ entries: [entry] })])).toBe("one two three");
+	});
+
+	it("holds back the end of a running tool's output", () => {
+		const slot = { callId: "c1", name: "bash", status: "running", output: `value: ${SECRET.slice(0, 6)}` };
+		const [event] = diffView(view({}), view({ docs: { "pi.live": { tools: [slot] } } }), mask);
+		expect(JSON.stringify(event.data)).not.toContain("s3cr");
+	});
+});
