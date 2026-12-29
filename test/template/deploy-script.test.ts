@@ -77,3 +77,19 @@ describe.skipIf(process.platform === "win32")("template deploy script", () => {
 		expect(calls).toEqual(["call: deploy"]);
 	});
 });
+
+// template/ is copied out on its own and cannot import from scripts/, so the fallback exists twice.
+describe("installer and template Free-plan fallback", () => {
+	const read = (file: string) => readFileSync(resolve(file), "utf8");
+	it("use the same paid-only keys, error pattern and JSONC reader", () => {
+		const template = read("template/scripts/deploy.mjs");
+		const installer = read("scripts/install/wrangler.mjs");
+		for (const name of ["PAID_ONLY_KEYS", "PAID_PLAN_ERROR", "GENERATED_CONFIG"]) {
+			const line = new RegExp(`^const ${name} = .*$`, "m");
+			expect(template.match(line)?.[0]).toBeDefined();
+			expect(template.match(line)?.[0]).toBe(installer.match(line)?.[0]);
+		}
+		const stripper = read("scripts/install/jsonc.mjs").replace("export function", "function").trim();
+		expect(template).toContain(stripper);
+	});
+});

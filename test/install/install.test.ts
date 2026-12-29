@@ -1,6 +1,6 @@
 import { setDefaultAutoSelectFamilyAttemptTimeout } from "node:net";
 import { describe, expect, it, vi } from "vitest";
-import { runInstall, setNetworkAttemptTimeout, workerNameFlag } from "../../scripts/install.mjs";
+import { randomWorkerName, runInstall, setNetworkAttemptTimeout, workerNameFlag } from "../../scripts/install.mjs";
 
 vi.mock("node:net", () => ({ setDefaultAutoSelectFamilyAttemptTimeout: vi.fn() }));
 
@@ -58,6 +58,14 @@ describe("setNetworkAttemptTimeout", () => {
 	});
 });
 
+describe("randomWorkerName", () => {
+	it("makes a valid Worker name that differs between calls", () => {
+		const names = new Set(Array.from({ length: 30 }, () => randomWorkerName()));
+		expect(names.size).toBeGreaterThan(25);
+		for (const name of names) expect(name).toMatch(/^iris-lite-[a-z0-9]{6}$/);
+	});
+});
+
 describe("runInstall", () => {
 	it("a fresh run generates both keys, sets every secret, creates the gateway, deploys, and claims the bot", async () => {
 		const { prompt } = fakePrompt([...STANDARD_ANSWERS]);
@@ -91,6 +99,26 @@ describe("runInstall", () => {
 		expect(result.claimed).toBe(true);
 		// printed once, immediately after generation
 		expect(log.mock.calls.some((call) => String(call[0]).includes(result.apiToken as string))).toBe(true);
+	});
+
+	it("says the browser and run-code tools are off when the deploy had to leave them out for a Free account", async () => {
+		const { prompt } = fakePrompt([...STANDARD_ANSWERS]);
+		const wrangler = fakeWrangler([]);
+		wrangler.deploy.mockResolvedValue({ stdout: "Deployed", url: "https://iris-lite-dev.example.workers.dev", freePlan: true });
+		const log = vi.fn();
+
+		await runInstall({ prompt, cf: fakeCf({ id: "iris-lite" }, true), wrangler, claim: fakeClaim(), log });
+
+		const lines = log.mock.calls.map((call) => String(call[0]));
+		expect(lines.some((line) => /Free plan.*browser and run-code tools are off/.test(line))).toBe(true);
+		expect(lines.some((line) => line.startsWith("deployed: https://iris-lite-dev.example.workers.dev"))).toBe(true);
+	});
+
+	it("does not mention the Free plan after an ordinary deploy", async () => {
+		const { prompt } = fakePrompt([...STANDARD_ANSWERS]);
+		const log = vi.fn();
+		await runInstall({ prompt, cf: fakeCf({ id: "iris-lite" }, true), wrangler: fakeWrangler([]), claim: fakeClaim(), log });
+		expect(log.mock.calls.some((call) => /Free plan/.test(String(call[0])))).toBe(false);
 	});
 
 	it("names the failed step, the deployed url and the next action when a claim step fails after the deploy", async () => {
@@ -339,6 +367,45 @@ describe("runInstall", () => {
 			expect(wrangler.deploy).toHaveBeenCalledWith("acct-1", "cf-tok-1", "iris-lite-dev");
 		});
 
+		it("with the default name taken and a no, carries on under a new random name and replaces nothing", async () => {
+			const cf = fakeCf({ id: "iris-lite" });
+			cf.workerExists.mockResolvedValueOnce(true).mockResolvedValue(false); // the default is taken, the random one is free
+			const wrangler = fakeWrangler([]);
+			const log = vi.fn();
+			const ask = fakePrompt(answers("n", "tg-tok-1", "workers-ai", ""));
+			await runInstall({ prompt: ask.prompt, cf, wrangler, claim: fakeClaim(), log, randomName: () => "iris-lite-k3x9qa" });
+			expect(ask.asked[1]).toContain("N uses a new random name instead");
+			expect(cf.workerExists).toHaveBeenNthCalledWith(1, "acct-1", "cf-tok-1", "iris-lite-dev");
+			expect(cf.workerExists).toHaveBeenNthCalledWith(2, "acct-1", "cf-tok-1", "iris-lite-k3x9qa");
+			expect(wrangler.listSecrets).toHaveBeenCalledWith("acct-1", "cf-tok-1", "iris-lite-k3x9qa");
+			expect(wrangler.bulkSecrets.mock.calls[0]![3]).toBe("iris-lite-k3x9qa");
+			expect(wrangler.deploy).toHaveBeenCalledWith("acct-1", "cf-tok-1", "iris-lite-k3x9qa");
+			expect(log.mock.calls.some((call) => /"iris-lite-dev" is taken, so this install uses "iris-lite-k3x9qa" instead and replaces nothing/.test(String(call[0])))).toBe(true);
+		});
+
+		it("tries another random name when the first one is taken too", async () => {
+			const cf = fakeCf({ id: "iris-lite" });
+			cf.workerExists.mockResolvedValueOnce(true).mockResolvedValueOnce(true).mockResolvedValue(false);
+			const names = ["iris-lite-aaaaaa", "iris-lite-bbbbbb"];
+			const wrangler = fakeWrangler([]);
+			await runInstall({ prompt: fakePrompt(answers("n", "tg-tok-1", "workers-ai", "")).prompt, cf, wrangler, claim: fakeClaim(), log: vi.fn(), randomName: () => names.shift()! });
+			expect(wrangler.deploy).toHaveBeenCalledWith("acct-1", "cf-tok-1", "iris-lite-bbbbbb");
+		});
+
+		it("gives up with a pointer to --name if every random name is taken", async () => {
+			const cf = fakeCf({ id: "iris-lite" }, false, true); // every name exists
+			const wrangler = fakeWrangler([]);
+			await expect(runInstall({ prompt: fakePrompt(answers("n")).prompt, cf, wrangler, claim: fakeClaim(), log: vi.fn(), randomName: () => "iris-lite-zzzzzz" })).rejects.toThrow(/could not find a free Worker name.*--name/);
+			expect(wrangler.bulkSecrets).not.toHaveBeenCalled();
+		});
+
+		it("answering y with the default name still upgrades it", async () => {
+			const cf = fakeCf({ id: "iris-lite" }, false, true);
+			const wrangler = fakeWrangler(["IRIS_API_TOKEN", "IRIS_ENCRYPTION_KEY"]);
+			await runInstall({ prompt: fakePrompt(answers("y", "tg-tok-1", "workers-ai", "", "")).prompt, cf, wrangler, claim: fakeClaim(), log: vi.fn(), randomName: () => { throw new Error("must not ask for a random name"); } });
+			expect(wrangler.deploy).toHaveBeenCalledWith("acct-1", "cf-tok-1", "iris-lite-dev");
+		});
+
 		it("takes the --name flag", async () => {
 			const wrangler = fakeWrangler([]);
 			await runInstall({ prompt: fakePrompt(answers("tg-tok-1", "workers-ai", "")).prompt, cf: fakeCf({ id: "iris-lite" }), wrangler, claim: fakeClaim(), log: vi.fn(), workerName: "iris-lite-bob-x" });
@@ -363,8 +430,9 @@ describe("runInstall", () => {
 		it("asks before replacing an existing Worker, before the other questions", async () => {
 			const stop = fakePrompt(answers("n"));
 			const wrangler = fakeWrangler([]);
-			await expect(runInstall({ prompt: stop.prompt, cf: fakeCf({ id: "iris-lite" }, false, true), wrangler, claim: fakeClaim(), log: vi.fn() })).rejects.toThrow(/already exists/);
+			await expect(runInstall({ prompt: stop.prompt, cf: fakeCf({ id: "iris-lite" }, false, true), wrangler, claim: fakeClaim(), log: vi.fn(), workerName: "iris-lite-bob-x" })).rejects.toThrow(/already exists - run the installer again with another --name/);
 			expect(stop.asked[1]).toContain("already exists on this account");
+			expect(stop.asked[1]).toContain("N stops");
 			expect(wrangler.bulkSecrets).not.toHaveBeenCalled();
 
 			const go = fakePrompt(answers("y", "tg-tok-1", "workers-ai", "", "")); // last "": skip the existing-token prompt of a re-run

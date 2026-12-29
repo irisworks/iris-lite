@@ -38,6 +38,8 @@ Per IPv4 address or IPv6 /64: 5 creates a minute and 10 a day; 60 polls a minute
 
 The default address in `scripts/install/irisbot.mjs` is the company's deployment; set `IRIS_GATEWAY_URL` to use another.
 
+The company's deployment runs at `https://gateway.irisflow.me` with the Iris Bot `@irisworks_bot`. `MANAGER_BOT_USERNAME` is only that bot's public name. The bot's token and the webhook secret are Worker secrets set with `wrangler secret put`; nothing secret belongs in this repo, in `wrangler.jsonc` or in a commit.
+
 ## Develop
 
 ```

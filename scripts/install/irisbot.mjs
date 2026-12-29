@@ -1,5 +1,5 @@
 // The company's Iris gateway. IRIS_GATEWAY_URL overrides it (for tests, or a self-hosted gateway).
-const DEFAULT_GATEWAY = "https://iris-gateway.rohit-70a.workers.dev";
+const DEFAULT_GATEWAY = "https://gateway.irisflow.me";
 
 /**
  * Creates the customer's Telegram bot through the Iris gateway instead of BotFather, and returns its token.

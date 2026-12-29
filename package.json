@@ -1,6 +1,6 @@
 {
 	"name": "@irisworks/iris-lite",
-	"version": "0.1.0",
+	"version": "0.2.0",
 	"description": "Iris Lite — Iris running as a serverless Cloudflare Worker, no server to manage",
 	"type": "module",
 	"main": "./dist/index.js",
