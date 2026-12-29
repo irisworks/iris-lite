@@ -4,6 +4,7 @@ import worker from "../../../src/router";
 import { TELEGRAM_CLAIM_SETTING, TELEGRAM_OWNER_SETTING, TelegramClaim } from "../../../src/transports/telegram/telegram-claim";
 import { TELEGRAM_WEBHOOK_SECRET } from "../../../src/transports/telegram/telegram";
 import { MODEL_API_KEY_SECRET, MODEL_BASE_URL_SETTING, MODEL_PROVIDER_SETTING, MODEL_SETTING } from "../../../src/models/live-models";
+import { version as packageVersion } from "../../../package.json";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -174,7 +175,7 @@ describe("GET /setup/status", () => {
 		const t = setup({ IRIS_MODEL_PROVIDER: "openai" }, { undecryptable: 2 });
 		const status = async () => (await t.api("/setup/status", "GET")).json();
 		expect(await status()).toEqual({
-			version: "0.1.0",
+			version: packageVersion,
 			latestVersion: null,
 			model: { provider: "openai", keySource: "missing" },
 			telegram: { tokenSet: true, webhookSet: false, owner: "unclaimed" },
