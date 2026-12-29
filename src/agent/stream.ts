@@ -24,8 +24,9 @@ const FILE_TOOLS = new Set(["read", "write", "edit", "ls", "grep", "delete"]);
  *   An intermediate entry with no text (a tool call the model hasn't followed up yet) is a real new
  *   entry too, but not an answer, so it produces no `final` event.
  *
- * `mask` keeps a secret that arrives in pieces out of growing text: `thinking` and a running tool's output are
- * masked as a whole, and their last `hold` characters wait until the rest has arrived.
+ * `mask` keeps a secret that arrives in pieces out of the stream: growing `thinking` is masked as a whole and its
+ * last `hold` characters wait until the step completes. A step that is stopped or fails never releases them. A
+ * running tool's partial output is not sent at all; the whole result is, once the tool finishes.
  */
 export function diffView(previous: ConversationView | undefined, next: ConversationView, mask: Mask = NO_MASK): StreamEvent[] {
 	const events: StreamEvent[] = [];
@@ -54,21 +55,27 @@ export function diffView(previous: ConversationView | undefined, next: Conversat
 	};
 	const prevThinking = thinkingText(prevLive);
 	const nextThinking = thinkingText(nextLive);
-	// A step is over once its entry is committed or its text is gone: the held tail goes out then.
-	const stepOver = prevThinking !== "" && (committed.length > 0 || !nextThinking.startsWith(prevThinking));
-	if (stepOver) {
-		const whole = committed.map((e) => contentThinking(e.model?.flatMap((m) => (m.role === "assistant" ? m.content : [])))).find((t) => t.startsWith(prevThinking));
-		thinking(mask.redact(whole ?? prevThinking).slice(safe(prevThinking).length));
-		if (committed.length === 0) thinking(safe(nextThinking));
-	} else {
-		thinking(safe(nextThinking).slice(safe(prevThinking).length));
+	const answered = committed.flatMap((e) => (e.model ?? []).filter((m) => m.role === "assistant"));
+	for (const [index, message] of answered.entries()) {
+		const { stopReason, content } = message as { stopReason?: string; content?: unknown };
+		if (stopReason === "aborted" || stopReason === "error") continue;
+		const whole = contentThinking(content);
+		const sent = index === 0 && whole.startsWith(prevThinking) ? safe(prevThinking).length : 0;
+		thinking(mask.redact(whole).slice(sent));
 	}
+	const growing = answered.length === 0 && nextThinking.startsWith(prevThinking);
+	thinking(safe(nextThinking).slice(growing ? safe(prevThinking).length : 0));
 
+	const toolEvent = (name: string, status: string, output?: string) =>
+		events.push({ kind: FILE_TOOLS.has(name) ? "file" : "tool", data: { name, status, output } });
 	for (const slot of nextLive.tools ?? []) {
 		const before = prevLive.tools?.find((s) => s.callId === slot.callId);
-		if (before?.status === slot.status && before?.output === slot.output) continue;
-		const output = slot.status === "running" && slot.output !== undefined ? safe(slot.output) : slot.output;
-		events.push({ kind: FILE_TOOLS.has(slot.name) ? "file" : "tool", data: { name: slot.name, status: slot.status, output } });
+		if (before?.status !== slot.status && slot.status !== "done") toolEvent(slot.name, slot.status);
+	}
+	for (const message of committed.flatMap((e) => e.model ?? [])) {
+		if (message.role !== "toolResult") continue;
+		const { toolName, content } = message as unknown as { toolName: string; content: { type: string; text?: string }[] };
+		toolEvent(toolName, "done", content.map((c) => (c.type === "text" ? c.text : "")).join(""));
 	}
 
 	for (const entry of committed) {

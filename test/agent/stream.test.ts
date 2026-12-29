@@ -37,13 +37,19 @@ describe("diffView", () => {
 		expect(diffView(before, after)).toContainEqual({ kind: "thinking", data: { delta: ", let me" } });
 	});
 
-	it("emits a tool event for a changed tool slot, and a file event for a file tool", () => {
+	it("emits a tool event for a changed tool slot, and a file event for a file tool, without partial output", () => {
 		const before = view({ docs: { "pi.live": { tools: [{ callId: "c1", name: "bash", status: "pending" }] } } });
-		const running = view({ docs: { "pi.live": { tools: [{ callId: "c1", name: "bash", status: "running" }] } } });
-		expect(diffView(before, running)).toContainEqual({ kind: "tool", data: { name: "bash", status: "running", output: undefined } });
+		const running = view({ docs: { "pi.live": { tools: [{ callId: "c1", name: "bash", status: "running", output: "partial" }] } } });
+		expect(diffView(before, running)).toEqual([{ kind: "tool", data: { name: "bash", status: "running", output: undefined } }]);
 
-		const fileAfter = view({ docs: { "pi.live": { tools: [{ callId: "c2", name: "write", status: "done" }] } } });
-		expect(diffView(view({}), fileAfter)).toContainEqual({ kind: "file", data: { name: "write", status: "done", output: undefined } });
+		const file = view({ docs: { "pi.live": { tools: [{ callId: "c2", name: "write", status: "running" }] } } });
+		expect(diffView(view({}), file)).toEqual([{ kind: "file", data: { name: "write", status: "running", output: undefined } }]);
+	});
+
+	it("sends a tool's whole output when its result is committed", () => {
+		const result = { id: 3, conversationId: 1, kind: "pi.tool-result", model: [{ role: "toolResult", toolCallId: "c1", toolName: "bash", content: [{ type: "text", text: "build ok" }] }] } as unknown as EntryRecord;
+		const done = view({ entries: [result], docs: { "pi.live": { tools: [{ callId: "c1", name: "bash", status: "done" }] } } });
+		expect(diffView(view({}), done)).toEqual([{ kind: "tool", data: { name: "bash", status: "done", output: "build ok" } }]);
 	});
 
 	it("does not re-emit a tool event for an unchanged slot", () => {
@@ -147,18 +153,29 @@ describe("diffView masking of growing text", () => {
 		for (let cut = 1; cut < whole.length; cut++) {
 			const growing = [view({}), thinking(whole.slice(0, cut)), thinking(whole)];
 			expect(deltas(growing)).not.toContain("s3cr");
-			expect(deltas([...growing, view({})])).toBe("the key is [X] and that is all");
+			expect(deltas([...growing, view({ entries: [{ id: 9, conversationId: 1, kind: "pi.assistant", model: [{ role: "assistant", content: [{ type: "thinking", thinking: whole }] }] } as unknown as EntryRecord] })])).toBe("the key is [X] and that is all");
 		}
 	});
 
+	const answer = (thinkingText: string, stopReason = "stop") =>
+		({ id: 9, conversationId: 1, kind: "pi.assistant", model: [{ role: "assistant", stopReason, content: [{ type: "thinking", thinking: thinkingText }] }] }) as unknown as EntryRecord;
+
 	it("takes the held tail from the committed entry, which may have more than the last view", () => {
-		const entry = { id: 9, conversationId: 1, kind: "pi.assistant", model: [{ role: "assistant", content: [{ type: "thinking", thinking: "one two three" }] }] } as unknown as EntryRecord;
-		expect(deltas([view({}), thinking("one two"), view({ entries: [entry] })])).toBe("one two three");
+		expect(deltas([view({}), thinking("one two"), view({ entries: [answer("one two three")] })])).toBe("one two three");
+		expect(deltas([view({}), view({ entries: [answer("never seen live")] })])).toBe("never seen live");
 	});
 
-	it("holds back the end of a running tool's output", () => {
-		const slot = { callId: "c1", name: "bash", status: "running", output: `value: ${SECRET.slice(0, 6)}` };
-		const [event] = diffView(view({}), view({ docs: { "pi.live": { tools: [slot] } } }), mask);
-		expect(JSON.stringify(event.data)).not.toContain("s3cr");
+	it("never releases the tail of a step that was stopped, failed or retried", () => {
+		const cut = `the key is ${SECRET.slice(0, 8)}`;
+		for (const end of [view({ entries: [answer(cut, "aborted")] }), view({ entries: [answer(cut, "error")] }), view({})]) {
+			expect(deltas([view({}), thinking(cut), end])).not.toContain("s3cr");
+		}
+	});
+
+	it("is not thrown off by another entry committed while it grows", () => {
+		const summary = { id: 5, conversationId: 1, kind: "pi.compaction", model: [{ role: "user", content: "summary" }] } as unknown as EntryRecord;
+		const text = "a long enough thought that goes on and on";
+		const views = [view({}), thinking(text.slice(0, 30)), { ...thinking(text), entries: [summary] }, view({ entries: [summary, answer(text)] })];
+		expect(deltas(views)).toBe(text);
 	});
 });
