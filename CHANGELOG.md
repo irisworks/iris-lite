@@ -10,6 +10,10 @@
 
 - The Deploy button asks for one value, a password (`IRIS_API_TOKEN`), and the build log ends with the `/setup` address to open next. The template uses `@irisworks/iris-lite` 0.2.0.
 
+### Fixed
+
+- A run cut off by a restart, eviction or deploy now resumes by itself. Before, it stayed pending and was then aborted, because the conversation object's own `alarm()` handler blocked the one that resumes runs.
+
 ## [0.2.0] - 2026-12-29
 
 ### Changed
