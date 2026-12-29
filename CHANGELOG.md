@@ -10,6 +10,10 @@
 
 - The Deploy button asks for one value, a password (`IRIS_API_TOKEN`), and the build log ends with the `/setup` address to open next. The template uses `@irisworks/iris-lite` 0.2.0.
 
+### Fixed
+
+- A conversation's stored secrets and model choice are loaded before its agent starts, not only when a message is submitted, so a run picked up without one is still masked and uses the chosen model.
+
 ## [0.2.0] - 2026-12-29
 
 ### Changed

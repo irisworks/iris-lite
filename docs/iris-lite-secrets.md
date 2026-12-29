@@ -15,6 +15,7 @@ A user secret (a GitHub token, an email key) is an encrypted row in
 - Losing or changing `IRIS_ENCRYPTION_KEY` makes every stored secret
   unreadable. There is no rotation yet: keep a copy of the key, and re-enter
   secrets after a loss. See [Troubleshooting](iris-lite-troubleshooting).
+- Stored values are loaded for masking before a conversation's agent starts.
 - `list()` never returns a value, an iv, or a ciphertext - metadata only. A
   row that no longer decrypts under the current key is flagged
   `decryptable: false` there, not treated as an error - `GET /setup/status`
