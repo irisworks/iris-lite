@@ -3,7 +3,7 @@ import { DurableObject } from "cloudflare:workers";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { redactKnownSecrets, registerSecretValue } from "@irisworks/iris-runtime/redact";
 import { TG_MAX_CHARS, withReplyContext } from "@irisworks/iris-runtime/telegram-format";
-import { Harness, type ConversationView, type ConversationWatch } from "@earendil-works/pi-durable";
+import { Harness } from "@earendil-works/pi-durable";
 import { Browser, browserRun } from "agents/browser";
 import { browserTool } from "agents/browser/pi";
 import { webFetchTool } from "agents/webfetch/pi";
@@ -38,7 +38,9 @@ import {
 	MODEL_SETTING,
 } from "../models/live-models";
 import { DEFAULT_MESSAGE_TIMEOUT_MS, OPERATION_PEEK_TIMEOUT_MS, toHistory, type HistoryEntryWire, type OperationStatus } from "./messages";
-import { diffView, formatSse, redactEvent, SSE_PING } from "./stream";
+import { EventLog } from "./event-log";
+import { Recorder } from "./recorder";
+import { formatSse, SSE_PING } from "./stream";
 import { chatTarget, commandArgument, commandOf, deliverAnswer, deliveredStore, EMPTY_ANSWER_REPLY, MODEL_ERROR_REPLY, runCommand, TelegramReplies } from "../transports/telegram/telegram-reply";
 import { availableSkills } from "../skills";
 import { runCodeBackend, runCodeTool } from "../tools/run-code";
@@ -114,6 +116,16 @@ export class IrisChannel extends DurableObject<Env> {
 
 	readonly #tasks = new Tasks(this.ctx.storage.sql);
 
+	readonly #events = new EventLog(this.ctx.storage.sql);
+	readonly #recorder = new Recorder(
+		this.#events,
+		(task) => this.harness.session(task).watch(),
+		async () => {
+			await this.#loadSecrets(5_000);
+			return { redact: redactKnownSecrets, hold: this.#longestSecret };
+		},
+	);
+
 	/** The model last applied to each session since this object woke. */
 	readonly #appliedModel = new Map<string, string>();
 
@@ -171,6 +183,7 @@ export class IrisChannel extends DurableObject<Env> {
 	async #submit(input: string, options: PiSubmitOptions & { operationId: string }, task?: string) {
 		const id = this.#taskFor(options.operationId, task);
 		await this.#applyModelOverride(id);
+		await this.#recorder.ensure(id); // before the run starts, so its first events are not missed
 		const receipt = await this.harness.session(id).submit(input, options);
 		// Only what a person sent.
 		if (!options.entry && options.onAbort !== "keep") {
@@ -329,6 +342,7 @@ export class IrisChannel extends DurableObject<Env> {
 		if (stop || this.#approvals.waiting().has(task)) await session.abort();
 		this.#approvals.clear(task);
 		await session.reset(handoff);
+		this.#events.clear(task);
 		this.#tasks.note(task, ""); // the router must not go by what was reset away
 	}
 
@@ -705,6 +719,8 @@ export class IrisChannel extends DurableObject<Env> {
 			}
 		},
 		onRequest: () => {
+			// A run resumed after a restart was never submitted to this instance: record it from here.
+			this.ctx.waitUntil(this.harness.pending().then((pending) => Promise.all(pending.map((operation) => this.#recorder.ensure(operation.session)))));
 			// Refreshed on every actual model request, never while merely queued behind a pending human
 			// approval (IRIS-349): the run can genuinely wait up to 24h for that, and only an attempt that
 			// is actively under way should ever be judged stuck.
@@ -862,6 +878,7 @@ export class IrisChannel extends DurableObject<Env> {
 		await this.#abortAll().catch((error) => console.error("could not stop the running turn", error));
 		// Before the wipe, which forgets the session that would otherwise keep billing.
 		await this.#stealth?.close().catch((error) => console.error("could not stop the browser", error));
+		await this.#recorder.stop();
 		await this.ctx.storage.deleteAll();
 	}
 
@@ -980,51 +997,27 @@ export class IrisChannel extends DurableObject<Env> {
 	}
 
 	/**
-	 * SSE stream of the active task's live view (thinking/status/tool/final/
-	 * file events, :ping keep-alive). No replay: a reconnect starts from the
-	 * current view, same as core's own stream route.
+	 * SSE stream of the active task (thinking/status/tool/final/file events, :ping keep-alive). `lastId` is the
+	 * client's Last-Event-ID: what came after it is sent first. Without one, a run in progress is sent from its
+	 * start, and an idle conversation sends only what happens next.
 	 */
-	streamEvents(): ReadableStream<Uint8Array> {
-		const session = this.harness.session(this.#tasks.active());
+	streamEvents(lastId?: number): ReadableStream<Uint8Array> {
+		const task = this.#tasks.active();
 		const encoder = new TextEncoder();
 		let ping: ReturnType<typeof setInterval> | undefined;
-		let watch: ConversationWatch | undefined;
+		let unsubscribe: (() => void) | undefined;
 		let cancelled = false;
 		return new ReadableStream<Uint8Array>({
 			start: async (controller) => {
-				await this.#loadSecrets();
-				watch = await session.watch();
-				// Primed with the current view, not undefined: diffView(undefined, view) treats every
-				// existing entry as new, so a connection replayed the whole conversation so far,
-				// including answers from before a reset (IRIS-322). A reconnect sees only what changes
-				// from here on, matching this method's own doc comment.
-				let previous: ConversationView | undefined = watch.value;
-				const emit = (view: ConversationView) => {
-					const mask = { redact: redactKnownSecrets, hold: this.#longestSecret };
-					for (const event of diffView(previous, view, mask)) controller.enqueue(encoder.encode(formatSse(redactEvent(event, redactKnownSecrets))));
-					previous = view;
-				};
+				await this.#recorder.ensure(task);
+				if (cancelled) return;
+				unsubscribe = this.#recorder.subscribe(task, lastId, (event) => controller.enqueue(encoder.encode(formatSse(event, event.seq))));
 				ping = setInterval(() => controller.enqueue(encoder.encode(SSE_PING)), 15_000);
-				// One at a time, in arrival order: the secrets load is async, and a later view must not overtake an earlier one.
-				let queue: Promise<void> = Promise.resolve();
-				watch.start(async (call) => {
-					if (call.kind !== "value") return;
-					queue = queue
-						.then(async () => {
-							await this.#loadSecrets(5_000);
-							if (!cancelled) emit(call.value);
-						})
-						.catch((error) => {
-							console.error("stream stopped: could not load the secrets to mask with", error);
-							if (!cancelled) controller.error(error); // never send a frame that could not be masked
-						});
-					await queue;
-				});
 			},
 			cancel: () => {
 				cancelled = true;
 				clearInterval(ping);
-				void watch?.stop();
+				unsubscribe?.();
 			},
 		});
 	}

@@ -132,9 +132,9 @@ interface LiveStateShape {
 	tools?: { callId: string; name: string; status: string; output?: string }[];
 }
 
-/** SSE-encodes one event, as `event: <kind>\ndata: <json>\n\n`. */
-export function formatSse(event: StreamEvent): string {
-	return `event: ${event.kind}\ndata: ${JSON.stringify(event.data)}\n\n`;
+/** SSE-encodes one event, as `id: <n>\nevent: <kind>\ndata: <json>\n\n` (no id line without one). */
+export function formatSse(event: StreamEvent, id?: number): string {
+	return `${id === undefined ? "" : `id: ${id}\n`}event: ${event.kind}\ndata: ${JSON.stringify(event.data)}\n\n`;
 }
 
 export const SSE_PING = ":ping\n\n";
