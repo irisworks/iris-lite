@@ -341,8 +341,12 @@ export class IrisChannel extends DurableObject<Env> {
 		// A run parked on an approval is stopped, not stranded. Other tasks keep theirs.
 		if (stop || this.#approvals.waiting().has(task)) await session.abort();
 		this.#approvals.clear(task);
+		// Stopped first, so nothing from before the reset is recorded after the clear.
+		await this.#recorder.forget(task);
 		await session.reset(handoff);
 		this.#events.clear(task);
+		this.#recorder.idle(task);
+		await this.#recorder.ensure(task); // for a stream left open
 		this.#tasks.note(task, ""); // the router must not go by what was reset away
 	}
 
@@ -1009,9 +1013,16 @@ export class IrisChannel extends DurableObject<Env> {
 		let cancelled = false;
 		return new ReadableStream<Uint8Array>({
 			start: async (controller) => {
-				await this.#recorder.ensure(task);
+				const recording = await this.#recorder.ensure(task);
 				if (cancelled) return;
-				unsubscribe = this.#recorder.subscribe(task, lastId, (event) => controller.enqueue(encoder.encode(formatSse(event, event.seq))));
+				if (!recording) return controller.error(new Error("the stream is unavailable"));
+				unsubscribe = this.#recorder.subscribe(task, lastId, {
+					event: (event) => controller.enqueue(encoder.encode(formatSse(event, event.seq))),
+					failed: (error) => {
+						clearInterval(ping);
+						controller.error(error);
+					},
+				});
 				ping = setInterval(() => controller.enqueue(encoder.encode(SSE_PING)), 15_000);
 			},
 			cancel: () => {

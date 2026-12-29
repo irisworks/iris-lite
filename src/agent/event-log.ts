@@ -40,6 +40,11 @@ export class EventLog {
 		return last !== undefined && (JSON.parse(last.data) as { status: string }).status === "running";
 	}
 
+	/** Ends a run left marked running: it stopped while nothing was recording (a restart, then a stop or its finish). */
+	close(task: string): void {
+		if (this.#running(task)) this.append(task, { kind: "status", data: { status: "idle" } });
+	}
+
 	clear(task: string): void {
 		this.sql.exec("DELETE FROM iris_events WHERE task = ?", task);
 	}

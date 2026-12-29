@@ -33,18 +33,17 @@ export function diffView(previous: ConversationView | undefined, next: Conversat
 	const prevLive = (previous?.docs["pi.live"] ?? {}) as LiveStateShape;
 	const nextLive = (next.docs["pi.live"] ?? {}) as LiveStateShape;
 
-	if (!prevLive.run && nextLive.run) events.push({ kind: "status", data: { status: "running" } });
-	if (prevLive.run && !nextLive.run) {
-		events.push({
-			kind: "status",
-			data: nextLive.runFailure
-				? { status: "failed", reason: nextLive.runFailure.reason, ...(nextLive.runFailure.detail ? { detail: nextLive.runFailure.detail } : {}) }
-				: { status: "idle" },
-		});
-	}
-
 	const previousIds = new Set((previous?.entries ?? []).map((e) => e.id));
 	const committed = next.entries.filter((e) => !previousIds.has(e.id));
+
+	// The watch folds changes together, so one run may replace another between two views, or come and go unseen.
+	const replaced = prevLive.run !== undefined && nextLive.run !== undefined && prevLive.run.taskId !== nextLive.run.taskId;
+	const unseen = !prevLive.run && !nextLive.run && committed.some((e) => e.model?.some((m) => m.role === "assistant" && JSON.stringify(m.content).includes('"type":"text"')));
+	const starts = replaced || unseen || (!prevLive.run && nextLive.run !== undefined);
+	const ends = replaced || unseen || (prevLive.run !== undefined && !nextLive.run);
+	const running: StreamEvent = { kind: "status", data: { status: "running" } };
+	// A run's "running" goes before what it did and its end after; a replacing run starts once the old one is closed.
+	if (starts && !replaced) events.push(running);
 
 	const safe = (text: string) => {
 		const masked = mask.redact(text);
@@ -93,6 +92,16 @@ export function diffView(previous: ConversationView | undefined, next: Conversat
 			if (text) events.push({ kind: "final", data: { text } });
 		}
 	}
+
+	if (ends) {
+		events.push({
+			kind: "status",
+			data: nextLive.runFailure
+				? { status: "failed", reason: nextLive.runFailure.reason, ...(nextLive.runFailure.detail ? { detail: nextLive.runFailure.detail } : {}) }
+				: { status: "idle" },
+		});
+	}
+	if (replaced) events.push(running);
 
 	return events;
 }
