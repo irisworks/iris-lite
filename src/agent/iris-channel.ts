@@ -52,6 +52,8 @@ const WEB_SEARCH_PROVIDERS = new Set(["ceramic", "exa", "linkup"]);
 const SANDBOX_IDLE_JOB = "sandbox-idle";
 const RUN_WATCHDOG_JOB = "run-watchdog";
 const RUN_WATCHDOG_MS = 90_000;
+/** A Telegram operation whose failure has not been reported or ruled out yet. */
+const NOTICE_DUE_PREFIX = "notice_due:";
 const MAX_TASK_TITLE = 80;
 const ROUTER_TIMEOUT_MS = 5_000;
 /** Set when the user picked the task, so the router leaves their next message there. */
@@ -129,6 +131,17 @@ export class IrisChannel extends DurableObject<Env> {
 	}
 
 	async #refreshModel(task: string): Promise<void> {
+		const model = await this.#loadModelOverride();
+		if (!model) return;
+		const { provider, id } = model;
+		const applied = `${provider}/${id}`;
+		if (this.#appliedModel.get(task) === applied) return;
+		await this.harness.session(task).setModel({ provider, id });
+		this.#appliedModel.set(task, applied);
+	}
+
+	/** Registers the stored model choice's providers; undefined when nothing is stored. */
+	async #loadModelOverride() {
 		const workspace = this.env.IRIS_WORKSPACE.getByName("workspace");
 		const [provider, model, baseUrl, region, apiKey, costPerMillionInput, costPerMillionOutput] = await Promise.all([
 			workspace.getSetting(MODEL_PROVIDER_SETTING) as Promise<string | undefined>,
@@ -145,12 +158,8 @@ export class IrisChannel extends DurableObject<Env> {
 		// The limited-model note (and anything else keyed on which provider is actually in use) must
 		// follow this override, not the deploy-time snapshot `liveModels(this.env)` took at construction.
 		this.#models.selectedProvider = override.selectedProvider;
-		const { provider: providerId, id } = override.model;
 		this.#chatModel = override.model;
-		const applied = `${providerId}/${id}`;
-		if (this.#appliedModel.get(task) === applied) return;
-		await this.harness.session(task).setModel({ provider: providerId, id });
-		this.#appliedModel.set(task, applied);
+		return override.model;
 	}
 
 	/** The task an operation belongs to: the one it was first submitted to, so a retry after a switch cannot run twice. */
@@ -491,6 +500,7 @@ export class IrisChannel extends DurableObject<Env> {
 		// onAnswer (replyHook) only fires for a run that answers - a run that fails outright (model_error, no_model,
 		// ...) never reaches it, so without this the chat just stays silent (IRIS-329). Backgrounded: the webhook
 		// response must not wait on the model.
+		this.ctx.storage.kv.put(`${NOTICE_DUE_PREFIX}${operationId}`, true);
 		this.ctx.waitUntil(this.#notifyIfFailed(operationId));
 	}
 
@@ -498,6 +508,7 @@ export class IrisChannel extends DurableObject<Env> {
 	async #notifyIfFailed(operationId: string): Promise<void> {
 		try {
 			const result = await this.harness.session(this.#tasks.of(`op:${operationId}`)).wait(operationId, AbortSignal.timeout(DEFAULT_MESSAGE_TIMEOUT_MS));
+			this.ctx.storage.kv.delete(`${NOTICE_DUE_PREFIX}${operationId}`);
 			if (result.status !== "unanswered" || result.reason === "aborted") return; // stopped on purpose
 			const detail = await this.#failureDetail(operationId, result);
 			console.error(`telegram operation ${operationId} failed (${result.reason}${detail ? `: ${redactKnownSecrets(detail)}` : ""})`);
@@ -612,6 +623,10 @@ export class IrisChannel extends DurableObject<Env> {
 			if (at === undefined) continue;
 			await this.#arm(job, at);
 			this.ctx.storage.kv.delete(key);
+		}
+		// A restart loses the wait that reports a failed Telegram turn, so it starts again.
+		for (const [key] of this.ctx.storage.kv.list({ prefix: NOTICE_DUE_PREFIX })) {
+			this.ctx.waitUntil(this.#notifyIfFailed(key.slice(NOTICE_DUE_PREFIX.length)));
 		}
 		// The object was down: a run about to resume gets a full period before it is judged hung.
 		await this.lifecycle.jobs.reschedule(RUN_WATCHDOG_JOB, Date.now() + RUN_WATCHDOG_MS);
@@ -812,12 +827,16 @@ export class IrisChannel extends DurableObject<Env> {
 	}
 
 	readonly harness = new PiHarness({
-		harness: async ({ storage, context, instrument }) =>
-			Harness.open(
+		harness: async ({ storage, context, instrument }) => {
+			// Opening can resume a run nothing submitted to this instance, so what a submit would load is loaded here.
+			await this.#loadSecrets(); // before any tool output is masked
+			await this.#loadModelOverride().catch((error) => console.error("model override failed; keeping the current model", error));
+			return Harness.open(
 				storage,
 				instrument({ models: this.#models.models, registry: await irisRegistry(await this.#irisWithMcp(), this.env) }),
 				context,
-			),
+			);
+		},
 		// No maxTurns: no tool-round cap, matching core.
 		defaults: { model: this.#models.model },
 	});
