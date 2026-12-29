@@ -123,6 +123,17 @@ export class IrisChannel extends DurableObject<Env> {
 	}
 
 	async #refreshModel(task: string): Promise<void> {
+		const model = await this.#loadModelOverride();
+		if (!model) return;
+		const { provider, id } = model;
+		const applied = `${provider}/${id}`;
+		if (this.#appliedModel.get(task) === applied) return;
+		await this.harness.session(task).setModel({ provider, id });
+		this.#appliedModel.set(task, applied);
+	}
+
+	/** Registers the stored model choice's providers; undefined when nothing is stored. */
+	async #loadModelOverride() {
 		const workspace = this.env.IRIS_WORKSPACE.getByName("workspace");
 		const [provider, model, baseUrl, region, apiKey, costPerMillionInput, costPerMillionOutput] = await Promise.all([
 			workspace.getSetting(MODEL_PROVIDER_SETTING) as Promise<string | undefined>,
@@ -139,12 +150,8 @@ export class IrisChannel extends DurableObject<Env> {
 		// The limited-model note (and anything else keyed on which provider is actually in use) must
 		// follow this override, not the deploy-time snapshot `liveModels(this.env)` took at construction.
 		this.#models.selectedProvider = override.selectedProvider;
-		const { provider: providerId, id } = override.model;
 		this.#chatModel = override.model;
-		const applied = `${providerId}/${id}`;
-		if (this.#appliedModel.get(task) === applied) return;
-		await this.harness.session(task).setModel({ provider: providerId, id });
-		this.#appliedModel.set(task, applied);
+		return override.model;
 	}
 
 	/** The task an operation belongs to: the one it was first submitted to, so a retry after a switch cannot run twice. */
@@ -809,12 +816,16 @@ export class IrisChannel extends DurableObject<Env> {
 	}
 
 	readonly harness = new PiHarness({
-		harness: async ({ storage, context, instrument }) =>
-			Harness.open(
+		harness: async ({ storage, context, instrument }) => {
+			// Opening can resume a run nothing submitted to this instance, so what a submit would load is loaded here.
+			await this.#loadSecrets(); // before any tool output is masked
+			await this.#loadModelOverride().catch((error) => console.error("model override failed; keeping the current model", error));
+			return Harness.open(
 				storage,
 				instrument({ models: this.#models.models, registry: await irisRegistry(await this.#irisWithMcp(), this.env) }),
 				context,
-			),
+			);
+		},
 		// No maxTurns: no tool-round cap, matching core.
 		defaults: { model: this.#models.model },
 	});
