@@ -4,6 +4,7 @@
 
 ### Changed
 
+- The Iris gateway now runs at `https://gateway.irisflow.me` with the company's own Iris Bot, `@irisworks_bot`, and the installer and `/setup` page use that address by default. The old `iris-gateway.rohit-70a.workers.dev` address keeps answering. `IRIS_GATEWAY_URL` still points the installer at another gateway.
 - A conversation is now made of tasks, each with its own transcript, with one of them active. Existing chats keep their transcript as the first task. In Telegram, `/new [title]` starts one, `/tasks` lists them and `/switch <number>` goes back; the API has `GET`/`POST /sessions/:id/tasks` and `POST /sessions/:id/tasks/:n/switch`. `/reset` and `/compact` act on the active task. The `PUT /config/model` setting applies to whichever task a turn runs in, and stopping, deleting and the stuck-run timer reach every running task, not only the first.
 - Iris Lite now lives in its own repository, `irisworks/iris-lite`. The default `User-Agent` sent to GitHub points there.
 

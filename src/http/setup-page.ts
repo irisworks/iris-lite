@@ -9,7 +9,7 @@
 // t.me link as large, clickable, copyable text rather than a rendered QR
 // code - a correct, fully-working no-terminal claim, just without the QR
 // bitmap this ticket also asked for.
-const DEFAULT_GATEWAY = "https://iris-gateway.rohit-70a.workers.dev";
+const DEFAULT_GATEWAY = "https://gateway.irisflow.me";
 
 export function setupPage(gatewayUrl?: string): Response {
 	const gateway = new URL(gatewayUrl || DEFAULT_GATEWAY).origin;
