@@ -12,6 +12,13 @@ describe("setupPage", () => {
 		expect(body).toContain("IRIS_API_TOKEN");
 	});
 
+	it("offers Foundry and Bedrock with the extra fields they need", async () => {
+		const body = await setupPage().text();
+		for (const text of ['value="azure-foundry"', 'value="amazon-bedrock"', 'id="baseUrl"', 'id="region"', 'id="model"']) {
+			expect(body).toContain(text);
+		}
+	});
+
 	it("sends security headers whose nonce matches the page's inline style and script", async () => {
 		const response = setupPage();
 		const csp = response.headers.get("Content-Security-Policy") ?? "";
