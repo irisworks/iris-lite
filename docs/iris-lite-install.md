@@ -76,8 +76,10 @@ Cloudflare account to a claimed Telegram bot.
   `wrangler deploy --name <worker>` - which also creates the Durable Objects
   and runs their migrations. On a Cloudflare Free account, where the browser
   and run-code tools are not allowed (they need Workers Paid), it deploys again
-  without those two, says so, and finishes the install: everything else works.
-  Upgrade to Workers Paid and run the script again to turn them on.
+  without those two, says so, and finishes the install. That is a limited demo
+  (see [Costs](iris-lite-costs.md)). After upgrading to Workers Paid, run
+  `npx wrangler deploy --name <worker>` to turn them on; running the installer
+  again can change your Worker name or model provider.
 - Claims the Telegram bot and prints the `t.me` link as a scannable
   terminal QR code, retrying briefly past the short delay a brand-new
   Worker can take to go live, then waits until it is claimed. A bot created

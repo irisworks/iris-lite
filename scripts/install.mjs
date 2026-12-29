@@ -145,7 +145,7 @@ export async function runInstall({ prompt, cf, wrangler, claim, log, dryRun = fa
 	log(`set ${Object.keys(secretsToSet).length} secret(s)`);
 
 	const { url, freePlan } = await wrangler.deploy(accountId, apiToken, workerName);
-	if (freePlan) log("this Cloudflare account is on the Free plan, so the browser and run-code tools are off; everything else works. Upgrade to Workers Paid and run the installer again to turn them on.");
+	if (freePlan) log(`this Cloudflare account is on the Free plan, so the browser and run-code tools are off. This is a limited demo; Iris Lite is designed for Workers Paid (docs/iris-lite-costs.md). After upgrading, run "npx wrangler deploy --name ${workerName}" to turn them on.`);
 	log(`deployed: ${url}`);
 	const rawClaim = claim;
 	claim = afterDeploy(claim, url); // fresh-token path: a failure names the step and says to claim at /setup
