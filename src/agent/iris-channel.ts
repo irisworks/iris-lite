@@ -651,6 +651,14 @@ export class IrisChannel extends DurableObject<Env> {
 		}
 	}
 
+	/** Lifecycle calls this on every wake. */
+	async onStart(): Promise<void> {
+		// A restart loses the wait that reports a failed Telegram turn, so it starts again.
+		for (const [key] of this.ctx.storage.kv.list({ prefix: NOTICE_DUE_PREFIX })) {
+			this.ctx.waitUntil(this.#notifyIfFailed(key.slice(NOTICE_DUE_PREFIX.length)));
+		}
+	}
+
 	/** Wakes the conversation object without submitting a message. */
 	warm(): void {}
 
