@@ -74,7 +74,10 @@ Cloudflare account to a claimed Telegram bot.
 - Creates the AI Gateway (checks first, so a re-run never tries to create
   one that already exists), sets the Worker's secrets, and runs
   `wrangler deploy --name <worker>` - which also creates the Durable Objects
-  and runs their migrations.
+  and runs their migrations. On a Cloudflare Free account, where the browser
+  and run-code tools are not allowed (they need Workers Paid), it deploys again
+  without those two, says so, and finishes the install: everything else works.
+  Upgrade to Workers Paid and run the script again to turn them on.
 - Claims the Telegram bot and prints the `t.me` link as a scannable
   terminal QR code, retrying briefly past the short delay a brand-new
   Worker can take to go live, then waits until it is claimed. A bot created

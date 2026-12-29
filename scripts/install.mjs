@@ -144,7 +144,8 @@ export async function runInstall({ prompt, cf, wrangler, claim, log, dryRun = fa
 	await wrangler.bulkSecrets(secretsToSet, accountId, apiToken, workerName);
 	log(`set ${Object.keys(secretsToSet).length} secret(s)`);
 
-	const { url } = await wrangler.deploy(accountId, apiToken, workerName);
+	const { url, freePlan } = await wrangler.deploy(accountId, apiToken, workerName);
+	if (freePlan) log("this Cloudflare account is on the Free plan, so the browser and run-code tools are off; everything else works. Upgrade to Workers Paid and run the installer again to turn them on.");
 	log(`deployed: ${url}`);
 	const rawClaim = claim;
 	claim = afterDeploy(claim, url); // fresh-token path: a failure names the step and says to claim at /setup

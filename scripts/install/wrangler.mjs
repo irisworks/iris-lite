@@ -1,4 +1,7 @@
 import { spawn } from "node:child_process";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { stripJsonc } from "./jsonc.mjs";
 
 /**
  * The public shape every exported function below calls `runner` with - deliberately not the
@@ -78,14 +81,40 @@ export async function bulkSecrets(secrets, accountId, apiToken, workerName, runn
 	if (result.code !== 0) throw new Error(`wrangler secret bulk failed: ${result.stderr || result.stdout}`);
 }
 
+/** The bindings Cloudflare only allows on the Workers Paid plan: Browser Rendering and the Worker Loader that runs `run_code`. */
+const PAID_ONLY_KEYS = ["browser", "worker_loaders"];
+/** What Cloudflare says when a Free account deploys one of them (error code 10195). */
+const PAID_PLAN_ERROR = /\[code: 10195\]|switch to a paid plan|only available on Workers Paid/i;
+const GENERATED_CONFIG = "wrangler.free.generated.json";
+
 /**
  * Deploys the Worker under `workerName` (overriding the name in wrangler.jsonc) - creates the Durable Objects and runs their migrations on first deploy. Returns the deployed `*.workers.dev` URL, parsed from wrangler's own output.
+ *
+ * A Cloudflare Free account cannot have the `browser` and `worker_loaders` bindings, and refuses the whole deploy. When that is the only problem, deploys again from a temporary copy of the config without those two bindings, so a Free account gets a working Iris with the browser and run-code tools off, instead of a failed install. The result then has `freePlan: true`. Any other failure still throws.
  * @param {Runner} [runner]
+ * @param {{ configPath?: string }} [options] where `wrangler.jsonc` is, for the Free-plan copy.
  */
-export async function deploy(accountId, apiToken, workerName, runner = realRunner) {
-	const result = await runner(["deploy", "--name", workerName], { env: cloudflareEnv(accountId, apiToken) });
+export async function deploy(accountId, apiToken, workerName, runner = realRunner, { configPath = "wrangler.jsonc" } = {}) {
+	const env = cloudflareEnv(accountId, apiToken);
+	let result = await runner(["deploy", "--name", workerName], { env });
+	let freePlan = false;
+	if (result.code !== 0 && PAID_PLAN_ERROR.test(`${result.stderr}\n${result.stdout}`)) {
+		const config = JSON.parse(stripJsonc(readFileSync(configPath, "utf8")));
+		for (const section of [config, ...Object.values(config.env ?? {})]) {
+			for (const key of PAID_ONLY_KEYS) delete section[key];
+		}
+		// Next to the source, because wrangler resolves `main` relative to the config file.
+		const generated = join(dirname(configPath), GENERATED_CONFIG);
+		writeFileSync(generated, JSON.stringify(config, null, "\t"));
+		try {
+			result = await runner(["deploy", "--name", workerName, "-c", generated], { env });
+		} finally {
+			rmSync(generated, { force: true });
+		}
+		freePlan = true;
+	}
 	if (result.code !== 0) throw new Error(`wrangler deploy failed: ${result.stderr || result.stdout}`);
 	const match = result.stdout.match(/https:\/\/\S+\.workers\.dev/);
 	if (!match) throw new Error(`could not find the deployed Worker's URL in wrangler's output:\n${result.stdout}`);
-	return { stdout: result.stdout, url: match[0] };
+	return freePlan ? { stdout: result.stdout, url: match[0], freePlan } : { stdout: result.stdout, url: match[0] };
 }

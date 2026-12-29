@@ -93,6 +93,26 @@ describe("runInstall", () => {
 		expect(log.mock.calls.some((call) => String(call[0]).includes(result.apiToken as string))).toBe(true);
 	});
 
+	it("says the browser and run-code tools are off when the deploy had to leave them out for a Free account", async () => {
+		const { prompt } = fakePrompt([...STANDARD_ANSWERS]);
+		const wrangler = fakeWrangler([]);
+		wrangler.deploy.mockResolvedValue({ stdout: "Deployed", url: "https://iris-lite-dev.example.workers.dev", freePlan: true });
+		const log = vi.fn();
+
+		await runInstall({ prompt, cf: fakeCf({ id: "iris-lite" }, true), wrangler, claim: fakeClaim(), log });
+
+		const lines = log.mock.calls.map((call) => String(call[0]));
+		expect(lines.some((line) => /Free plan.*browser and run-code tools are off/.test(line))).toBe(true);
+		expect(lines.some((line) => line.startsWith("deployed: https://iris-lite-dev.example.workers.dev"))).toBe(true);
+	});
+
+	it("does not mention the Free plan after an ordinary deploy", async () => {
+		const { prompt } = fakePrompt([...STANDARD_ANSWERS]);
+		const log = vi.fn();
+		await runInstall({ prompt, cf: fakeCf({ id: "iris-lite" }, true), wrangler: fakeWrangler([]), claim: fakeClaim(), log });
+		expect(log.mock.calls.some((call) => /Free plan/.test(String(call[0])))).toBe(false);
+	});
+
 	it("names the failed step, the deployed url and the next action when a claim step fails after the deploy", async () => {
 		const { prompt } = fakePrompt([...STANDARD_ANSWERS]);
 		const claim = fakeClaim();
