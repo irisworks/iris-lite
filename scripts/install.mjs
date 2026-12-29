@@ -4,6 +4,7 @@
 // iris-lite/. No dependencies beyond Node, wrangler, and qrcode-terminal
 // (see docs/plans/iris-lite-m3.1-plan.md for why that one is reused rather
 // than hand-rolled).
+import { randomBytes } from "node:crypto";
 import { setDefaultAutoSelectFamilyAttemptTimeout } from "node:net";
 import * as cloudflareReal from "./install/cloudflare.mjs";
 import * as wranglerReal from "./install/wrangler.mjs";
@@ -15,6 +16,12 @@ const MODEL_PROVIDERS = new Set(["anthropic", "openai", "workers-ai"]);
 const DEFAULT_WORKER_NAME = "iris-lite-dev";
 // Cloudflare's own Worker name rule: lowercase letters, digits, dashes, at most 63.
 const WORKER_NAME_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
+
+/** A short random Worker name, like `iris-lite-k3x9qa`, the way the Iris Bot picks a bot username. */
+export function randomWorkerName(bytes = randomBytes) {
+	const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789";
+	return `iris-lite-${Array.from(bytes(6), (byte) => alphabet[byte % alphabet.length]).join("")}`;
+}
 
 /** The value of `--name <worker>` / `--name=<worker>` in `argv`, if given. */
 export function workerNameFlag(argv) {
@@ -55,6 +62,15 @@ export function setNetworkAttemptTimeout(env = process.env, execArgv = process.e
 	setDefaultAutoSelectFamilyAttemptTimeout(2000);
 }
 
+/** A random Worker name that no Worker on the account has yet. */
+async function freeWorkerName(cf, accountId, apiToken, randomName) {
+	for (let attempt = 0; attempt < 5; attempt++) {
+		const candidate = randomName();
+		if (!(await cf.workerExists(accountId, apiToken, candidate))) return candidate;
+	}
+	throw new Error("could not find a free Worker name - run the installer again with --name <worker-name>");
+}
+
 /**
  * The whole flow, with every external effect injected (`cf`, `wrangler`, `prompt`,
  * `log`) so it can be driven end to end against fakes - see test/install/install.test.ts.
@@ -62,20 +78,27 @@ export function setNetworkAttemptTimeout(env = process.env, execArgv = process.e
  * reports what would happen; the one read-only call, `wrangler.listSecrets`, still runs,
  * since knowing whether the keys would be generated is itself useful to print.
  */
-export async function runInstall({ prompt, cf, wrangler, claim, log, dryRun = false, workerName: flagName = /** @type {string | undefined} */ (undefined), irisBot = /** @type {{ createBotWithIrisBot: Function } | undefined} */ (undefined) }) {
+export async function runInstall({ prompt, cf, wrangler, claim, log, dryRun = false, workerName: flagName = /** @type {string | undefined} */ (undefined), randomName = randomWorkerName, irisBot = /** @type {{ createBotWithIrisBot: Function } | undefined} */ (undefined) }) {
 	log("iris-lite installer");
 
 	const apiToken = await prompt("Cloudflare API token (Workers Scripts Edit, AI Gateway Edit): ");
 	// The token usually sees exactly one account. Ask only when it does not, or will not say.
 	const accounts = await cf.listAccounts(apiToken).catch(() => []);
 	const accountId = accounts.length === 1 ? accounts[0].id : (await prompt("Cloudflare account id: ")).trim();
-	const workerName = flagName ?? DEFAULT_WORKER_NAME;
+	let workerName = flagName ?? DEFAULT_WORKER_NAME;
 	if (!WORKER_NAME_RE.test(workerName)) throw new Error(`invalid Worker name "${workerName}" - use lowercase letters, digits and dashes, at most 63 characters`);
 	// Right after the name is validated, so a refused name wastes no further input. The installer cannot tell its own
-	// earlier Worker from somebody else's under the same name, so every existing Worker needs a yes.
+	// earlier Worker from somebody else's under the same name, so every existing Worker needs a yes. A no replaces nothing:
+	// with the default name the install carries on under a new random one, and with a name the user chose it stops.
 	if (await cf.workerExists(accountId, apiToken, workerName)) {
-		const answer = await prompt(`A Worker named "${workerName}" already exists on this account. If it is yours this is an upgrade; if it belongs to someone else it will be replaced. Continue? (y/N): `);
-		if (!/^y(es)?$/i.test(answer.trim())) throw new Error(`stopped: "${workerName}" already exists - pick another Worker name`);
+		const ifNo = flagName ? "N stops" : "N uses a new random name instead";
+		const answer = await prompt(`A Worker named "${workerName}" already exists on this account. If it is yours, y upgrades it; if it belongs to someone else, y replaces it. ${ifNo}. Continue? (y/N): `);
+		if (!/^y(es)?$/i.test(answer.trim())) {
+			if (flagName) throw new Error(`stopped: "${workerName}" already exists - run the installer again with another --name <worker-name>, or answer y to upgrade it`);
+			const taken = workerName;
+			workerName = await freeWorkerName(cf, accountId, apiToken, randomName);
+			log(`"${taken}" is taken, so this install uses "${workerName}" instead and replaces nothing. Answer y next time to upgrade "${taken}" instead.`);
+		}
 	}
 	const existingSecrets = await wrangler.listSecrets(accountId, apiToken, workerName);
 
