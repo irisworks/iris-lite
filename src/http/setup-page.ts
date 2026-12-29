@@ -92,7 +92,21 @@ const html = (nonce: string, gateway: string) => `<!DOCTYPE html>
     <option value="workers-ai">Cloudflare Workers AI (no key needed)</option>
     <option value="anthropic">Anthropic</option>
     <option value="openai">OpenAI</option>
+    <option value="azure-foundry">Azure AI Foundry</option>
+    <option value="amazon-bedrock">Amazon Bedrock</option>
   </select>
+  <div id="foundry" hidden>
+    <label for="baseUrl">Foundry endpoint URL</label>
+    <input id="baseUrl" type="url" autocomplete="off" placeholder="https://NAME.cognitiveservices.azure.com/openai/v1">
+  </div>
+  <div id="bedrock" hidden>
+    <label for="region">AWS Region of the API key</label>
+    <input id="region" type="text" autocomplete="off" placeholder="us-east-1">
+  </div>
+  <div id="modelBox" hidden>
+    <label for="model">Model or deployment ID (Bedrock: optional in US Regions)</label>
+    <input id="model" type="text" autocomplete="off">
+  </div>
   <label for="key">API key (not needed for Workers AI)</label>
   <input id="key" type="password" autocomplete="off">
   <button id="go" type="button">Create my bot</button>
@@ -141,6 +155,16 @@ function showLink(text, link) {
   return true;
 }
 
+// Shows only the fields the chosen provider needs.
+const value = (id) => document.getElementById(id).value.trim();
+function showFields() {
+  const provider = value("provider");
+  document.getElementById("foundry").hidden = provider !== "azure-foundry";
+  document.getElementById("bedrock").hidden = provider !== "amazon-bedrock";
+  document.getElementById("modelBox").hidden = provider !== "azure-foundry" && provider !== "amazon-bedrock";
+}
+document.getElementById("provider").onchange = showFields;
+
 let poll;
 let current;
 // Highlights step n (1 to 3); 4 means all done.
@@ -172,10 +196,25 @@ async function claim(token, ownerId) {
 }
 
 async function createBot(token) {
-  const provider = document.getElementById("provider").value;
-  const apiKey = document.getElementById("key").value.trim();
-  if (provider !== current && provider && provider !== "workers-ai" && !apiKey) throw new Error("Paste your API key, or choose Workers AI.");
-  if (provider && (provider !== current || apiKey)) await api("/config/model", token, json("PUT", { provider, ...(apiKey ? { apiKey } : {}) }));
+  const provider = value("provider");
+  const apiKey = value("key");
+  const changed = provider !== current;
+  if (changed && provider && provider !== "workers-ai" && !apiKey) throw new Error("Paste your API key, or choose Workers AI.");
+  const extra = {};
+  const fields = provider === "azure-foundry" ? ["baseUrl", "model"] : provider === "amazon-bedrock" ? ["region", "model"] : [];
+  for (const field of fields) if (value(field)) extra[field] = value(field);
+  if (changed && provider === "azure-foundry" && !(extra.baseUrl && extra.model)) throw new Error("Foundry also needs the endpoint URL and the deployment ID.");
+  if (changed && provider === "amazon-bedrock" && !extra.region) throw new Error("Bedrock also needs the AWS Region of your key.");
+  // The default Bedrock model is a US inference profile.
+  if (changed && provider === "amazon-bedrock" && !extra.model && !extra.region.startsWith("us-")) throw new Error("Outside US Regions, also enter a model ID.");
+  if (provider && (changed || apiKey || Object.keys(extra).length)) {
+    const saved = await api("/config/model", token, json("PUT", { provider, ...(apiKey ? { apiKey } : {}), ...extra }));
+    // Saved, but unusable (a bad Region, say): stop before making a bot that cannot answer.
+    if (saved.source === "missing") {
+      current = undefined; // the server kept it, so the next click must save again
+      throw new Error("That model setup is not usable. Check the key, endpoint and Region.");
+    }
+  }
   note("", "Asking for a new bot…");
   const res = await fetch(GATEWAY + "/bot-requests", json("POST", { name: "Iris Lite" }));
   const made = await res.json();
@@ -225,6 +264,7 @@ form.addEventListener("submit", async (e) => {
     // Starts on the model in use, so leaving it alone changes nothing (one not listed here shows as blank).
     current = status.model.provider;
     document.getElementById("provider").value = current;
+    showFields();
     create.hidden = false;
     const go = document.getElementById("go");
     go.onclick = async () => {

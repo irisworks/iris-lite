@@ -26,7 +26,8 @@ covers the button.
    automatically, because they need the Workers Paid plan; the build log says so.
 5. **Finish setup.** The build log ends with your `.workers.dev/setup` address;
    open it (or click **Visit** on the Worker's **Overview** page, then **Finish
-   setup**). Enter your password, optionally choose a model (the default,
+   setup**). Enter your password, optionally choose a model (Foundry also asks for its
+   endpoint and deployment ID, Bedrock for its Region; the default,
    `workers-ai`, needs no key), and click **Create my bot**. Tap **Create** in
    Telegram, then **come back to the `/setup` tab**: it saves the bot's token and
    makes you the owner.
