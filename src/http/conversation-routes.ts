@@ -5,6 +5,7 @@ import { DEFAULT_MESSAGE_TIMEOUT_MS } from "../agent/messages";
 export const MESSAGE_PATH = /^\/sessions\/([\w-]{1,128})\/message$/;
 export const OPERATION_PATH = /^\/sessions\/([\w-]{1,128})\/operations\/([\w-]{1,128})$/;
 export const STREAM_PATH = /^\/sessions\/([\w-]{1,128})\/stream$/;
+export const ACTIVITY_PATH = /^\/sessions\/([\w-]{1,128})\/activity$/;
 export const HISTORY_PATH = /^\/sessions\/([\w-]{1,128})\/history$/;
 export const STOP_PATH = /^\/sessions\/([\w-]{1,128})\/stop$/;
 export const RESET_PATH = /^\/sessions\/([\w-]{1,128})\/reset$/;
@@ -82,6 +83,17 @@ export async function streamSession(request: Request, env: Env, requestId: strin
 	return new Response(body, {
 		headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", "Connection": "keep-alive" },
 	});
+}
+
+/** GET /sessions/:id/activity?limit=&before= - what led to each reply: past runs' events, newest first. */
+export async function getActivity(request: Request, env: Env, requestId: string, sessionId: string): Promise<Response> {
+	if (request.method !== "GET") return errorResponse(405, "method_not_allowed", "use GET", requestId);
+	const missing = await requireSession(env, requestId, sessionId);
+	if (missing) return missing;
+	const query = new URL(request.url).searchParams;
+	const limit = Math.min(Math.max(Math.trunc(Number(query.get("limit"))) || 20, 1), 50);
+	const before = Math.trunc(Number(query.get("before"))) || undefined;
+	return new Response(await env.IRIS_CHANNEL.getByName(sessionId).getActivity(limit, before), { headers: { "Content-Type": "application/json" } });
 }
 
 /**

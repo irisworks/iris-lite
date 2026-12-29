@@ -38,9 +38,9 @@ import {
 	MODEL_SETTING,
 } from "../models/live-models";
 import { DEFAULT_MESSAGE_TIMEOUT_MS, OPERATION_PEEK_TIMEOUT_MS, toHistory, type HistoryEntryWire, type OperationStatus } from "./messages";
-import { EventLog } from "./event-log";
+import { EventLog, type Turn } from "./event-log";
 import { Recorder } from "./recorder";
-import { formatSse, SSE_PING } from "./stream";
+import { formatSse, redactEvent, SSE_PING } from "./stream";
 import { chatTarget, commandArgument, commandOf, deliverAnswer, deliveredStore, EMPTY_ANSWER_REPLY, MODEL_ERROR_REPLY, runCommand, TelegramReplies } from "../transports/telegram/telegram-reply";
 import { availableSkills } from "../skills";
 import { runCodeBackend, runCodeTool } from "../tools/run-code";
@@ -998,6 +998,15 @@ export class IrisChannel extends DurableObject<Env> {
 	async injectTurn(text: string, operationId: string): Promise<{ accepted: boolean }> {
 		const receipt = await this.#submit(text, { operationId, entry: { kind: "iris.inject-turn", data: { text } } });
 		return { accepted: receipt.accepted };
+	}
+
+	/** The active task's past runs since the newest reset, newest first. */
+	async getActivity(limit: number, before?: number): Promise<string> {
+		const turns: Turn[] = this.#events.turns(this.#tasks.active(), limit, before);
+		await this.#loadSecrets(); // a secret stored since a run was recorded is masked too
+		const events = (turn: Turn) => turn.events.map((event) => ({ id: event.seq, ...redactEvent(event, redactKnownSecrets), seq: undefined }));
+		// A string: event data is `unknown`, which the RPC types cannot carry.
+		return JSON.stringify({ turns: turns.map((turn) => ({ ...turn, events: events(turn) })) });
 	}
 
 	/**

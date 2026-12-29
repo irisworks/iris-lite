@@ -6,6 +6,7 @@ import { BROWSER_SETUP_PATH, browserSetup } from "./http/browser-setup";
 import { CONFIG_BROWSER_PATH, CONFIG_MODEL_PATH, configBrowser, configModel } from "./http/config-routes";
 import {
 	getHistory,
+	getActivity,
 	getOperation,
 	HISTORY_PATH,
 	injectTurn,
@@ -20,6 +21,7 @@ import {
 	STOP_PATH,
 	stopSession,
 	STREAM_PATH,
+	ACTIVITY_PATH,
 	streamSession,
 	switchTask,
 	TASK_SWITCH_PATH,
@@ -69,6 +71,8 @@ async function route(request: Request, env: Env, id: string): Promise<Response> 
 	if (operation) return getOperation(request, env, id, operation[1], operation[2]);
 	const stream = STREAM_PATH.exec(pathname);
 	if (stream) return streamSession(request, env, id, stream[1]);
+	const activity = ACTIVITY_PATH.exec(pathname);
+	if (activity) return getActivity(request, env, id, activity[1]);
 	const history = HISTORY_PATH.exec(pathname);
 	if (history) return getHistory(request, env, id, history[1]);
 	const stop = STOP_PATH.exec(pathname);

@@ -68,7 +68,7 @@ describe("diffView", () => {
 		} as unknown as EntryRecord;
 		const before = view({ entries: [] });
 		const after = view({ entries: [assistantEntry] });
-		expect(diffView(before, after)).toContainEqual({ kind: "final", data: { text: "hi there" } });
+		expect(diffView(before, after)).toContainEqual({ kind: "final", data: { text: "hi there", ts: "2" } });
 
 		// Seen already - no duplicate event on the next diff.
 		expect(diffView(after, after)).toEqual([]);

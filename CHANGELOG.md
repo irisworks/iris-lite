@@ -4,6 +4,7 @@
 
 ### Added
 
+- `GET /sessions/:id/activity` returns what led to each reply (thinking, tool and file events), and a stream's `final` event carries the reply's `ts` from `history`.
 - `GET /sessions/:id/stream` can be resumed: events carry an id, `Last-Event-ID` sends what was missed, and connecting while a run is going replays it from the start.
 - `/setup` can set the model to Azure AI Foundry (endpoint, deployment ID and key) or Amazon Bedrock (key, Region and optional model ID).
 
