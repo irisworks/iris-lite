@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- `/setup` can set the model to Azure AI Foundry (endpoint, deployment ID and key) or Amazon Bedrock (key, Region and optional model ID).
+
 ### Changed
 
 - The Deploy button asks for one value, a password (`IRIS_API_TOKEN`), and the build log ends with the `/setup` address to open next. The template uses `@irisworks/iris-lite` 0.2.0.
