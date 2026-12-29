@@ -40,6 +40,7 @@ a long quiet may take a moment longer. The conversation sends its own reply, so 
   tool call), the chat gets "I could not finish that. Please try again." instead of silence, and the Worker
   log gets a line `telegram answer <n> had no text (stopReason=... parts=...)`. If a run fails
   outright (the model errors), the chat is told it could not get an answer; see [Troubleshooting](iris-lite-troubleshooting).
+  That notice is stored as owed, so a restart in between does not lose it.
 - **Tasks.** One chat holds several tasks. Each has its own history, and the model sees only the active task's.
   Memory, files, secrets and schedules are shared by all of them, and the model is not told what other tasks
   exist: ask with `/tasks`. A chat from before tasks keeps its history as task 1.

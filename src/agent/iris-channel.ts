@@ -52,6 +52,8 @@ const WEB_SEARCH_PROVIDERS = new Set(["ceramic", "exa", "linkup"]);
 const SANDBOX_IDLE_UNTIL_KEY = "sandbox_idle_until";
 const RUN_WATCHDOG_UNTIL_KEY = "run_watchdog_until";
 const RUN_WATCHDOG_MS = 90_000;
+/** A Telegram operation whose failure has not been reported or ruled out yet. */
+const NOTICE_DUE_PREFIX = "notice_due:";
 const MAX_TASK_TITLE = 80;
 const ROUTER_TIMEOUT_MS = 5_000;
 /** Set when the user picked the task, so the router leaves their next message there. */
@@ -493,6 +495,7 @@ export class IrisChannel extends DurableObject<Env> {
 		// onAnswer (replyHook) only fires for a run that answers - a run that fails outright (model_error, no_model,
 		// ...) never reaches it, so without this the chat just stays silent (IRIS-329). Backgrounded: the webhook
 		// response must not wait on the model.
+		this.ctx.storage.kv.put(`${NOTICE_DUE_PREFIX}${operationId}`, true);
 		this.ctx.waitUntil(this.#notifyIfFailed(operationId));
 	}
 
@@ -500,6 +503,7 @@ export class IrisChannel extends DurableObject<Env> {
 	async #notifyIfFailed(operationId: string): Promise<void> {
 		try {
 			const result = await this.harness.session(this.#tasks.of(`op:${operationId}`)).wait(operationId, AbortSignal.timeout(DEFAULT_MESSAGE_TIMEOUT_MS));
+			this.ctx.storage.kv.delete(`${NOTICE_DUE_PREFIX}${operationId}`);
 			if (result.status !== "unanswered" || result.reason === "aborted") return; // stopped on purpose
 			const detail = await this.#failureDetail(operationId, result);
 			console.error(`telegram operation ${operationId} failed (${result.reason}${detail ? `: ${redactKnownSecrets(detail)}` : ""})`);
@@ -638,6 +642,14 @@ export class IrisChannel extends DurableObject<Env> {
 			}
 		}
 		await this.#scheduleEarliestAlarm();
+	}
+
+	/** Lifecycle calls this on every wake. */
+	async onStart(): Promise<void> {
+		// A restart loses the wait that reports a failed Telegram turn, so it starts again.
+		for (const [key] of this.ctx.storage.kv.list({ prefix: NOTICE_DUE_PREFIX })) {
+			this.ctx.waitUntil(this.#notifyIfFailed(key.slice(NOTICE_DUE_PREFIX.length)));
+		}
 	}
 
 	/** Wakes the conversation object without submitting a message. */
