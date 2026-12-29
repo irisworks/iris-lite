@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-29
+
 ### Changed
 
 - The Iris gateway now runs at `https://gateway.irisflow.me` with the company's own Iris Bot, `@irisworks_bot`, and the installer and `/setup` page use that address by default. The old `iris-gateway.rohit-70a.workers.dev` address keeps answering. `IRIS_GATEWAY_URL` still points the installer at another gateway.
