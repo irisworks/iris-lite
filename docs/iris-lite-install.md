@@ -33,7 +33,11 @@ Cloudflare account to a claimed Telegram bot.
   `deploy --name`), so `wrangler.jsonc` stays untouched. If a Worker with that
   name is already on the account, it asks before going on, every time (an
   upgrade of your own Worker or a replacement of someone else's look the same
-  to it), before the other questions. Later `wrangler` commands on a Worker with
+  to it), before the other questions. Answer `y` to upgrade it. Answer `N` and,
+  if you did not choose the name yourself, the installer carries on under a new
+  random one (`iris-lite-` and six letters or digits, checked to be free) and
+  replaces nothing; if you gave `--name`, it stops and says to run it again with
+  another `--name`. Later `wrangler` commands on a Worker with
   a custom name need `--name <worker>` too (for example
   `npx wrangler deploy --name <worker>` to upgrade, or
   `wrangler secret put <NAME> --name <worker>`), or they act on the name in
@@ -74,7 +78,12 @@ Cloudflare account to a claimed Telegram bot.
 - Creates the AI Gateway (checks first, so a re-run never tries to create
   one that already exists), sets the Worker's secrets, and runs
   `wrangler deploy --name <worker>` - which also creates the Durable Objects
-  and runs their migrations.
+  and runs their migrations. On a Cloudflare Free account, where the browser
+  and run-code tools are not allowed (they need Workers Paid), it deploys again
+  without those two, says so, and finishes the install. That is a limited demo
+  (see [Costs](iris-lite-costs.md)). After upgrading to Workers Paid, run
+  `npx wrangler deploy --name <worker>` to turn them on; running the installer
+  again can change your Worker name or model provider.
 - Claims the Telegram bot and prints the `t.me` link as a scannable
   terminal QR code, retrying briefly past the short delay a brand-new
   Worker can take to go live, then waits until it is claimed. A bot created

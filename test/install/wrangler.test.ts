@@ -1,4 +1,7 @@
 import { EventEmitter } from "node:events";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { bulkSecrets, deploy, listSecrets, realRunner } from "../../scripts/install/wrangler.mjs";
 
@@ -92,6 +95,95 @@ describe("deploy", () => {
 	it("throws on a non-zero exit", async () => {
 		const { runner } = fakeRunner([{ code: 1, stdout: "", stderr: "deploy failed" }]);
 		await expect(deploy(ACCOUNT_ID, API_TOKEN, WORKER, runner)).rejects.toThrow(/deploy failed/);
+	});
+
+	describe("on a Cloudflare Free account", () => {
+		const PAID_PLAN_FAILURE = {
+			code: 1,
+			stdout: "",
+			stderr: "✘ [ERROR] A request to the Cloudflare API (/accounts/a/workers/scripts/w) failed.\n\n  In order to use Dynamic Workers, you must switch to a paid plan at https://dash.cloudflare.com/a/workers/plans. [code: 10195]",
+		};
+		const OK = { code: 0, stdout: "Deployed iris-lite-dev triggers\n  https://iris-lite-dev.example.workers.dev\n", stderr: "" };
+		const CONFIG = `{
+	// the real file has comments
+	"name": "iris-lite",
+	"main": "src/index.ts",
+	"browser": { "binding": "BROWSER", "remote": true },
+	"worker_loaders": [{ "binding": "LOADER" }],
+	"ai": { "binding": "AI" },
+	"env": { "staging": { "browser": { "binding": "BROWSER" }, "vars": { "X": "1" } } },
+}`;
+
+		function withConfig() {
+			const dir = mkdtempSync(join(tmpdir(), "iris-free-"));
+			const configPath = join(dir, "wrangler.jsonc");
+			writeFileSync(configPath, CONFIG);
+			return { dir, configPath };
+		}
+
+		it("deploys again without the browser and run-code bindings, says so, and leaves no generated file behind", async () => {
+			const { dir, configPath } = withConfig();
+			try {
+				let generatedAtSecondCall: Record<string, unknown> | undefined;
+				const calls: string[][] = [];
+				const runner = vi.fn((args: string[]) => {
+					calls.push(args);
+					if (calls.length === 1) return Promise.resolve(PAID_PLAN_FAILURE);
+					generatedAtSecondCall = JSON.parse(readFileSync(args[args.indexOf("-c") + 1], "utf8"));
+					return Promise.resolve(OK);
+				});
+
+				const result = await deploy(ACCOUNT_ID, API_TOKEN, WORKER, runner, { configPath });
+
+				expect(result).toEqual({ stdout: OK.stdout, url: "https://iris-lite-dev.example.workers.dev", freePlan: true });
+				expect(calls[0]).toEqual(["deploy", "--name", WORKER]);
+				expect(calls[1].slice(0, 3)).toEqual(["deploy", "--name", WORKER]);
+				expect(calls[1][3]).toBe("-c");
+				// the copy keeps everything else, in every environment, and drops only the two paid bindings
+				expect(generatedAtSecondCall).toEqual({
+					name: "iris-lite",
+					main: "src/index.ts",
+					ai: { binding: "AI" },
+					env: { staging: { vars: { X: "1" } } },
+				});
+				expect(existsSync(join(dir, "wrangler.free.generated.json"))).toBe(false);
+				expect(readFileSync(configPath, "utf8")).toBe(CONFIG); // the real file is untouched
+			} finally {
+				rmSync(dir, { recursive: true, force: true });
+			}
+		});
+
+		it("does not retry for any other deploy failure", async () => {
+			const { dir, configPath } = withConfig();
+			try {
+				const { runner } = fakeRunner([{ code: 1, stdout: "", stderr: "✘ [ERROR] Authentication error [code: 10000]" }]);
+				await expect(deploy(ACCOUNT_ID, API_TOKEN, WORKER, runner, { configPath })).rejects.toThrow(/Authentication error/);
+				expect(runner).toHaveBeenCalledTimes(1);
+				expect(readdirSync(dir)).toEqual(["wrangler.jsonc"]);
+			} finally {
+				rmSync(dir, { recursive: true, force: true });
+			}
+		});
+
+		it("throws the second failure if the deploy without the paid bindings also fails, and still cleans up", async () => {
+			const { dir, configPath } = withConfig();
+			try {
+				const { runner } = fakeRunner([PAID_PLAN_FAILURE, { code: 1, stdout: "", stderr: "✘ [ERROR] something else broke" }]);
+				await expect(deploy(ACCOUNT_ID, API_TOKEN, WORKER, runner, { configPath })).rejects.toThrow(/something else broke/);
+				expect(runner).toHaveBeenCalledTimes(2);
+				expect(readdirSync(dir)).toEqual(["wrangler.jsonc"]);
+			} finally {
+				rmSync(dir, { recursive: true, force: true });
+			}
+		});
+
+		it("does not touch the config at all on a paid account", async () => {
+			const { runner } = fakeRunner([OK]);
+			// no config file exists at this path: a paid deploy must never read it
+			const result = await deploy(ACCOUNT_ID, API_TOKEN, WORKER, runner, { configPath: join(tmpdir(), "does-not-exist", "wrangler.jsonc") });
+			expect(result).toEqual({ stdout: OK.stdout, url: "https://iris-lite-dev.example.workers.dev" });
+			expect(runner).toHaveBeenCalledTimes(1);
+		});
 	});
 });
 

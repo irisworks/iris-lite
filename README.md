@@ -26,7 +26,8 @@ with one owner.
 
 You need:
 
-- A Cloudflare account on the **Workers Paid plan** ($5/month, see [Costs](docs/iris-lite-costs.md))
+- A Cloudflare account on the **Workers Paid plan** ($5/month, see [Costs](docs/iris-lite-costs.md)).
+  On Free the installer still deploys, without the browser and run-code tools, as a limited demo
 - A Cloudflare API token with **Workers Scripts Edit** and **AI Gateway Edit**
 - A Telegram bot token from [@BotFather](https://t.me/BotFather)
 - A model API key, only if you do not want the default Workers AI
@@ -59,7 +60,7 @@ The [Deploy to Cloudflare button](docs/iris-lite-deploy-button.md) copies
 > **Free Cloudflare plan:** the browser and run-code tools need the Workers Paid
 > plan. The button's deploy step notices when Cloudflare refuses them and deploys
 > again without those two tools, so a Free account still ends up with a working
-> Iris. Everything else works. Upgrade to Workers Paid and redeploy (push any
+> Iris, though only as a limited demo (see [Costs](docs/iris-lite-costs.md)). Upgrade to Workers Paid and redeploy (push any
 > change to the repo the button created) to get the browser and run-code tools.
 > On the Paid plan, nothing changes.
 
