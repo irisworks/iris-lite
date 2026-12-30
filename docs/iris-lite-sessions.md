@@ -65,10 +65,13 @@ look up and update them without reading each conversation's own object.
   or not Langfuse tracing is on.
 - `GET /sessions/:id/stream` follows the conversation live, as server-sent
   events: `thinking`, `status`, `tool`, `final` and `file` kinds, with a
-  `:ping` every 15 seconds so the connection stays open. There's no replay -
-  a reconnect sees only what happens from then on, not what it missed, the
-  same as `history`'s own reset boundary (a reconnect right after a reset
-  never sees an answer from before it). `final` fires only for an assistant
+  `:ping` every 15 seconds so the connection stays open. Every event has an
+  `id`. Reconnect with `Last-Event-ID` to get what you missed, then carry on
+  live. Without it, a run in progress is sent again from its start, and an idle
+  conversation sends only what happens next. Only the latest run of each task
+  is kept, and `reset` clears it. A run cut off by a restart is retried, so its
+  `thinking` can repeat.
+  `final` fires only for an assistant
   message that has actual text - a tool-call-only round in the middle of a
   turn does not end it. `thinking` trails the model by a little: its end is held until
   the step finishes, so a stored secret cannot slip out in pieces. A tool's output

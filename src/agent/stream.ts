@@ -33,18 +33,18 @@ export function diffView(previous: ConversationView | undefined, next: Conversat
 	const prevLive = (previous?.docs["pi.live"] ?? {}) as LiveStateShape;
 	const nextLive = (next.docs["pi.live"] ?? {}) as LiveStateShape;
 
-	if (!prevLive.run && nextLive.run) events.push({ kind: "status", data: { status: "running" } });
-	if (prevLive.run && !nextLive.run) {
-		events.push({
-			kind: "status",
-			data: nextLive.runFailure
-				? { status: "failed", reason: nextLive.runFailure.reason, ...(nextLive.runFailure.detail ? { detail: nextLive.runFailure.detail } : {}) }
-				: { status: "idle" },
-		});
-	}
-
 	const previousIds = new Set((previous?.entries ?? []).map((e) => e.id));
 	const committed = next.entries.filter((e) => !previousIds.has(e.id));
+
+	// The watch folds changes together, so one run may replace another between two views, or come and go unseen.
+	const [was, is] = [prevLive.run?.inputs?.[0], nextLive.run?.inputs?.[0]];
+	const replaced = was !== undefined && is !== undefined && was !== is; // the final commit empties `inputs`
+	const unseen = !prevLive.run && !nextLive.run && committed.some((e) => e.model?.some((m) => m.role === "assistant" && JSON.stringify(m.content).includes('"type":"text"')));
+	const starts = replaced || unseen || (!prevLive.run && nextLive.run !== undefined);
+	const ends = replaced || unseen || (prevLive.run !== undefined && !nextLive.run);
+	const running: StreamEvent = { kind: "status", data: { status: "running" } };
+	// A run's "running" goes before what it did and its end after; a replacing run starts once the old one is closed.
+	if (starts && !replaced) events.push(running);
 
 	const safe = (text: string) => {
 		const masked = mask.redact(text);
@@ -94,6 +94,16 @@ export function diffView(previous: ConversationView | undefined, next: Conversat
 		}
 	}
 
+	if (ends) {
+		events.push({
+			kind: "status",
+			data: nextLive.runFailure
+				? { status: "failed", reason: nextLive.runFailure.reason, ...(nextLive.runFailure.detail ? { detail: nextLive.runFailure.detail } : {}) }
+				: { status: "idle" },
+		});
+	}
+	if (replaced) events.push(running);
+
 	return events;
 }
 
@@ -126,15 +136,16 @@ function contentThinking(content: unknown): string {
 
 /** The slice of `pi.live`'s shape this module reads. Loose on purpose - `docs` is `Record<string, JsonObject>`. */
 interface LiveStateShape {
-	run?: { taskId: unknown };
+	// A run keeps its inputs; its taskId changes at every tool round.
+	run?: { inputs?: unknown[] };
 	runFailure?: { reason: string; detail?: string };
 	generation?: { message?: { content?: unknown[] } };
 	tools?: { callId: string; name: string; status: string; output?: string }[];
 }
 
-/** SSE-encodes one event, as `event: <kind>\ndata: <json>\n\n`. */
-export function formatSse(event: StreamEvent): string {
-	return `event: ${event.kind}\ndata: ${JSON.stringify(event.data)}\n\n`;
+/** SSE-encodes one event, as `id: <n>\nevent: <kind>\ndata: <json>\n\n` (no id line without one). */
+export function formatSse(event: StreamEvent, id?: number): string {
+	return `${id === undefined ? "" : `id: ${id}\n`}event: ${event.kind}\ndata: ${JSON.stringify(event.data)}\n\n`;
 }
 
 export const SSE_PING = ":ping\n\n";

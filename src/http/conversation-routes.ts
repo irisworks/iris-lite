@@ -68,16 +68,17 @@ export async function getOperation(request: Request, env: Env, requestId: string
 }
 
 /**
- * GET /sessions/:id/stream - SSE, no replay: a reconnect starts from the
- * current view. The ReadableStream itself is built inside the Durable
- * Object (streamEvents()); this just sets the right headers around it.
+ * GET /sessions/:id/stream - SSE, resumable with Last-Event-ID. The
+ * ReadableStream itself is built inside the Durable Object (streamEvents());
+ * this just sets the right headers around it.
  */
 export async function streamSession(request: Request, env: Env, requestId: string, sessionId: string): Promise<Response> {
 	if (request.method !== "GET") return errorResponse(405, "method_not_allowed", "use GET", requestId);
 	const missing = await requireSession(env, requestId, sessionId);
 	if (missing) return missing;
 	// The RPC stub is itself thenable - the real ReadableStream only exists once awaited.
-	const body = await env.IRIS_CHANNEL.getByName(sessionId).streamEvents();
+	const lastId = request.headers.get("Last-Event-ID");
+	const body = await env.IRIS_CHANNEL.getByName(sessionId).streamEvents(lastId && /^\d+$/.test(lastId) ? Number(lastId) : undefined);
 	return new Response(body, {
 		headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", "Connection": "keep-alive" },
 	});
