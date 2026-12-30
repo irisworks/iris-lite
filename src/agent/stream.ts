@@ -90,7 +90,8 @@ export function diffView(previous: ConversationView | undefined, next: Conversat
 			// entry but not an answer: only a non-empty text counts as "final", matching answerText()'s
 			// own convention elsewhere. A client that treats "final" as "the turn is over" would
 			// otherwise stop early on this entry instead of waiting for the real one (IRIS-322).
-			if (text) events.push({ kind: "final", data: { text } });
+			// `ts` is the reply's own `ts` in /history, so a client can match it to what led there.
+			if (text) events.push({ kind: "final", data: { text, ts: String(entry.id) } });
 		}
 	}
 

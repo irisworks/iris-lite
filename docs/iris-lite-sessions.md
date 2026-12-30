@@ -68,14 +68,20 @@ look up and update them without reading each conversation's own object.
   `:ping` every 15 seconds so the connection stays open. Every event has an
   `id`. Reconnect with `Last-Event-ID` to get what you missed, then carry on
   live. Without it, a run in progress is sent again from its start, and an idle
-  conversation sends only what happens next. Only the latest run of each task
-  is kept, and `reset` clears it. A run cut off by a restart is retried, so its
+  conversation sends only what happens next. The last 100 runs of each task
+  are kept, until `reset` or delete. A run cut off by a restart is retried, so its
   `thinking` can repeat.
   `final` fires only for an assistant
   message that has actual text - a tool-call-only round in the middle of a
   turn does not end it. `thinking` trails the model by a little: its end is held until
   the step finishes, so a stored secret cannot slip out in pieces. A tool's output
   arrives whole when it finishes, not while it runs.
+- `GET /sessions/:id/activity` (`?limit=&before=`, 20 runs by default, at most
+  50) answers `{ turns: [{ turn, replyTs, events: [{ id, kind, data }] }] }`,
+  newest first, for the active task since its last reset. `replyTs` is the
+  reply's `ts` in `history`, and is absent when a run produced none. Pass the
+  last `turn` as `before` for older ones. Recording starts with this release,
+  so earlier replies have no activity.
 - `GET /sessions/:id/history` reads the transcript since the newest reset.
   `POST /sessions/:id/stop` aborts whatever is running; `POST
   /sessions/:id/reset` starts a fresh context - older messages stay stored,
@@ -99,7 +105,7 @@ look up and update them without reading each conversation's own object.
   reads. Only `agentName: "main"` is supported, because Lite has no sub-agent
   workspaces.
 
-Every route that takes a session id (`message`, `operations`, `tasks`, `stream`,
+Every route that takes a session id (`message`, `operations`, `tasks`, `stream`, `activity`,
 `history`, `stop`, `reset`, `inject-turn`, `attachments`, `warm`, `abort`, and
 the `sessionId` field of `/sessions/upload`) answers `404 session not found` for an id that was never created, was
 deleted, or is still being deleted. Create the session with `POST /sessions`

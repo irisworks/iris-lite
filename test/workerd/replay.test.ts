@@ -46,6 +46,25 @@ describe("resuming the session stream", () => {
 		expect(await read(harness, id, "event:", "0", 1_000)).not.toContain("event:");
 	});
 
+	it("keeps each run's activity, matched to its reply in history, until reset", async () => {
+		harness = await createHarness();
+		const { id } = await harness.createSession();
+		await harness.sendMessage(id, "echo: one");
+		await harness.sendMessage(id, "echo: two");
+		type Turns = { turns: { turn: number; replyTs: string; events: { id: number; kind: string }[] }[] };
+		const activity = async (query = "") => (await (await harness.callRoute(`/sessions/${id}/activity${query}`)).json()) as Turns;
+
+		await expect.poll(async () => (await activity()).turns.filter((t) => t.replyTs).length).toBe(2);
+		const { turns } = await activity();
+		const replies = (await harness.readHistory(id)).history.filter((h) => h.isBot).map((h) => h.ts);
+		expect(turns.map((t) => t.replyTs)).toEqual(replies.reverse());
+		expect((await activity("?limit=1")).turns).toEqual([turns[0]]);
+		expect((await activity(`?before=${turns[0].turn}`)).turns).toEqual([turns[1]]);
+
+		await harness.callRoute(`/sessions/${id}/reset`, { method: "POST" });
+		expect((await activity()).turns).toEqual([]);
+	});
+
 	it("replays a run in progress to a client that reloads, across a restart too", async () => {
 		const options: HarnessOptions = {
 			bindings: { IRIS_MODEL_PROVIDER: "custom", IRIS_MODEL_BASE_URL: "https://ai.example.com/v1", IRIS_MODEL: "fake", IRIS_MODEL_API_KEY: "key" },
