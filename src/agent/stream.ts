@@ -37,7 +37,8 @@ export function diffView(previous: ConversationView | undefined, next: Conversat
 	const committed = next.entries.filter((e) => !previousIds.has(e.id));
 
 	// The watch folds changes together, so one run may replace another between two views, or come and go unseen.
-	const replaced = prevLive.run !== undefined && nextLive.run !== undefined && prevLive.run.taskId !== nextLive.run.taskId;
+	const [was, is] = [prevLive.run?.inputs?.[0], nextLive.run?.inputs?.[0]];
+	const replaced = was !== undefined && is !== undefined && was !== is; // the final commit empties `inputs`
 	const unseen = !prevLive.run && !nextLive.run && committed.some((e) => e.model?.some((m) => m.role === "assistant" && JSON.stringify(m.content).includes('"type":"text"')));
 	const starts = replaced || unseen || (!prevLive.run && nextLive.run !== undefined);
 	const ends = replaced || unseen || (prevLive.run !== undefined && !nextLive.run);
@@ -136,7 +137,8 @@ function contentThinking(content: unknown): string {
 
 /** The slice of `pi.live`'s shape this module reads. Loose on purpose - `docs` is `Record<string, JsonObject>`. */
 interface LiveStateShape {
-	run?: { taskId: unknown };
+	// A run keeps its inputs; its taskId changes at every tool round.
+	run?: { inputs?: unknown[] };
 	runFailure?: { reason: string; detail?: string };
 	generation?: { message?: { content?: unknown[] } };
 	tools?: { callId: string; name: string; status: string; output?: string }[];

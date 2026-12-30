@@ -18,9 +18,17 @@ function fakeWatch(value: ConversationView) {
 }
 
 describe("runs the watch folds together", () => {
-	it("closes one run before the next when its task changes", () => {
-		const events = diffView(view({ run: { taskId: 1 } }), view({ run: { taskId: 2 } }, [answer(3)]));
+	it("closes one run before the next when a run for other inputs has replaced it", () => {
+		const events = diffView(view({ run: { taskId: 1, inputs: [1] } }), view({ run: { taskId: 2, inputs: [2] } }, [answer(3)]));
 		expect(statuses(events)).toEqual(["final", "idle", "running"]);
+	});
+
+	it("stays one run when a tool round hands it to a new task, or a message steers it", () => {
+		expect(diffView(view({ run: { taskId: 1, inputs: [1] } }), view({ run: { taskId: 2, inputs: [1, 4] } }))).toEqual([]);
+	});
+
+	it("does not split a run whose final commit empties its inputs", () => {
+		expect(statuses(diffView(view({ run: { inputs: [1] } }), view({ run: { inputs: [] } }, [answer(3)])))).toEqual(["final"]);
 	});
 
 	it("still records a run that came and went between two views", () => {
