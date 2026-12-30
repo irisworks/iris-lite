@@ -537,6 +537,9 @@ export class IrisChannel extends DurableObject<Env> {
 
 	#secretsAt = 0;
 
+	// What a stream holds back of growing text (see diffView). The floor covers keys registered elsewhere, such as the bot token.
+	#longestSecret = 128;
+
 	/**
 	 * The redaction registry is per isolate and starts empty when this object wakes, so everything that masks output
 	 * (the API routes here, the Telegram reply) loads the stored secret values first. A failed read throws: better an
@@ -544,7 +547,10 @@ export class IrisChannel extends DurableObject<Env> {
 	 */
 	async #loadSecrets(maxAgeMs = 0): Promise<void> {
 		if (Date.now() - this.#secretsAt < maxAgeMs) return;
-		for (const value of await this.env.IRIS_WORKSPACE.getByName("workspace").secretValues()) registerSecretValue(value);
+		for (const value of await this.env.IRIS_WORKSPACE.getByName("workspace").secretValues()) {
+			registerSecretValue(value);
+			this.#longestSecret = Math.max(this.#longestSecret, value.length);
+		}
 		this.#secretsAt = Date.now();
 	}
 
@@ -994,7 +1000,8 @@ export class IrisChannel extends DurableObject<Env> {
 				// from here on, matching this method's own doc comment.
 				let previous: ConversationView | undefined = watch.value;
 				const emit = (view: ConversationView) => {
-					for (const event of diffView(previous, view)) controller.enqueue(encoder.encode(formatSse(redactEvent(event, redactKnownSecrets))));
+					const mask = { redact: redactKnownSecrets, hold: this.#longestSecret };
+					for (const event of diffView(previous, view, mask)) controller.enqueue(encoder.encode(formatSse(redactEvent(event, redactKnownSecrets))));
 					previous = view;
 				};
 				ping = setInterval(() => controller.enqueue(encoder.encode(SSE_PING)), 15_000);

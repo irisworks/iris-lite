@@ -70,7 +70,9 @@ look up and update them without reading each conversation's own object.
   same as `history`'s own reset boundary (a reconnect right after a reset
   never sees an answer from before it). `final` fires only for an assistant
   message that has actual text - a tool-call-only round in the middle of a
-  turn does not end it.
+  turn does not end it. `thinking` trails the model by a little: its end is held until
+  the step finishes, so a stored secret cannot slip out in pieces. A tool's output
+  arrives whole when it finishes, not while it runs.
 - `GET /sessions/:id/history` reads the transcript since the newest reset.
   `POST /sessions/:id/stop` aborts whatever is running; `POST
   /sessions/:id/reset` starts a fresh context - older messages stay stored,

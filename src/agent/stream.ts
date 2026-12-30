@@ -23,8 +23,12 @@ const FILE_TOOLS = new Set(["read", "write", "edit", "ls", "grep", "delete"]);
  * - `final`: a new assistant entry with real text is appended to the transcript (the run answered).
  *   An intermediate entry with no text (a tool call the model hasn't followed up yet) is a real new
  *   entry too, but not an answer, so it produces no `final` event.
+ *
+ * `mask` keeps a secret that arrives in pieces out of the stream: growing `thinking` is masked as a whole and its
+ * last `hold` characters wait until the step completes. A step that is stopped or fails never releases them. A
+ * running tool's partial output is not sent at all; the whole result is, once the tool finishes.
  */
-export function diffView(previous: ConversationView | undefined, next: ConversationView): StreamEvent[] {
+export function diffView(previous: ConversationView | undefined, next: ConversationView, mask: Mask = NO_MASK): StreamEvent[] {
 	const events: StreamEvent[] = [];
 	const prevLive = (previous?.docs["pi.live"] ?? {}) as LiveStateShape;
 	const nextLive = (next.docs["pi.live"] ?? {}) as LiveStateShape;
@@ -39,21 +43,42 @@ export function diffView(previous: ConversationView | undefined, next: Conversat
 		});
 	}
 
+	const previousIds = new Set((previous?.entries ?? []).map((e) => e.id));
+	const committed = next.entries.filter((e) => !previousIds.has(e.id));
+
+	const safe = (text: string) => {
+		const masked = mask.redact(text);
+		return masked.slice(0, Math.max(0, masked.length - mask.hold));
+	};
+	const thinking = (delta: string) => {
+		if (delta) events.push({ kind: "thinking", data: { delta } });
+	};
 	const prevThinking = thinkingText(prevLive);
 	const nextThinking = thinkingText(nextLive);
-	if (nextThinking && nextThinking !== prevThinking) {
-		events.push({ kind: "thinking", data: { delta: nextThinking.slice(prevThinking.length) } });
+	const answered = committed.flatMap((e) => (e.model ?? []).filter((m) => m.role === "assistant"));
+	for (const [index, message] of answered.entries()) {
+		const { stopReason, content } = message as { stopReason?: string; content?: unknown };
+		if (stopReason === "aborted" || stopReason === "error") continue;
+		const whole = contentThinking(content);
+		const sent = index === 0 && whole.startsWith(prevThinking) ? safe(prevThinking).length : 0;
+		thinking(mask.redact(whole).slice(sent));
 	}
+	const growing = answered.length === 0 && nextThinking.startsWith(prevThinking);
+	thinking(safe(nextThinking).slice(growing ? safe(prevThinking).length : 0));
 
+	const toolEvent = (name: string, status: string, output?: string) =>
+		events.push({ kind: FILE_TOOLS.has(name) ? "file" : "tool", data: { name, status, output } });
 	for (const slot of nextLive.tools ?? []) {
 		const before = prevLive.tools?.find((s) => s.callId === slot.callId);
-		if (before?.status === slot.status && before?.output === slot.output) continue;
-		events.push({ kind: FILE_TOOLS.has(slot.name) ? "file" : "tool", data: { name: slot.name, status: slot.status, output: slot.output } });
+		if (before?.status !== slot.status && slot.status !== "done") toolEvent(slot.name, slot.status);
+	}
+	for (const message of committed.flatMap((e) => e.model ?? [])) {
+		if (message.role !== "toolResult") continue;
+		const { toolName, content } = message as unknown as { toolName: string; content: { type: string; text?: string }[] };
+		toolEvent(toolName, "done", content.map((c) => (c.type === "text" ? c.text : "")).join(""));
 	}
 
-	const previousIds = new Set((previous?.entries ?? []).map((e) => e.id));
-	for (const entry of next.entries) {
-		if (previousIds.has(entry.id)) continue;
+	for (const entry of committed) {
 		if (entry.model?.some((m) => m.role === "assistant")) {
 			const text = entry.model
 				.filter((m) => m.role === "assistant")
@@ -79,8 +104,19 @@ export function redactEvent(event: StreamEvent, redact: (text: string) => string
 	return { ...event, data: walk(event.data) };
 }
 
+export interface Mask {
+	redact(text: string): string;
+	/** How much of the end of a still-growing text to hold back: no shorter than the longest secret. */
+	hold: number;
+}
+
+const NO_MASK: Mask = { redact: (text) => text, hold: 0 };
+
 function thinkingText(live: LiveStateShape): string {
-	const content = live.generation?.message?.content as { type?: string; thinking?: string }[] | undefined;
+	return contentThinking(live.generation?.message?.content);
+}
+
+function contentThinking(content: unknown): string {
 	if (!Array.isArray(content)) return "";
 	return content
 		.filter((c): c is { type: "thinking"; thinking: string } => c?.type === "thinking")
